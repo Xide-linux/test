@@ -1,0 +1,7 @@
+.DS_Store
+Nitera.xcodeproj/
+build/
+Payload/
+*.ipa
+build.log
+Nitera/Info.plist

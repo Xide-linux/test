@@ -1,0 +1,76 @@
+name: Nitera
+
+options:
+  bundleIdPrefix: cc
+  developmentLanguage: en
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "16.0"
+
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+packages:
+  PartyUI:
+    url: https://github.com/jailbreakdotparty/PartyUI
+    exactVersion: 1.2.1
+  Zsign:
+    # Xide-linux fork: fixes the inverted embedded.mobileprovision flag
+    url: https://github.com/Xide-linux/zsign
+    revision: c7f1bf411a0dc1687a6232da36705c98a2083016
+
+targets:
+  Nitera:
+    type: application
+    platform: iOS
+    sources:
+      - path: Nitera
+    dependencies:
+      - package: PartyUI
+      - package: Zsign
+        product: Zsign
+    info:
+      path: Nitera/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: $(DEVELOPMENT_LANGUAGE)
+        CFBundleDisplayName: Nitera
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundlePackageType: $(PRODUCT_BUNDLE_PACKAGE_TYPE)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UIApplicationSupportsIndirectInputEvents: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_NAME: Nitera
+        PRODUCT_BUNDLE_IDENTIFIER: cc.nitera
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "6.0"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: "YES"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""
+
+schemes:
+  Nitera:
+    build:
+      targets:
+        Nitera: all
+    run:
+      config: Debug
+    archive:
+      config: Release
