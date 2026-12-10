@@ -44,7 +44,7 @@ final class LibraryStore: ObservableObject {
 			let accessing = url.startAccessingSecurityScopedResource()
 			defer {
 				if accessing { url.stopAccessingSecurityScopedResource() }
-				// "Open in" hands us a private copy in an Inbox folder; don't keep it.
+				// The file picker and "Open in" hand us a private copy in an Inbox folder; don't keep it.
 				if url.path.contains("Inbox/") { try? FileManager.default.removeItem(at: url) }
 			}
 			do {

@@ -125,8 +125,6 @@ struct CertificateImportView: View {
 	@State private var p12: URL?
 	@State private var profile: URL?
 	@State private var password = ""
-	@State private var pickerType: UTType = .pkcs12
-	@State private var showPicker = false
 
 	var body: some View {
 		NavigationStack {
@@ -171,33 +169,22 @@ struct CertificateImportView: View {
 				}
 			}
 			.toolbarAction(L("Import"), isEnabled: p12 != nil && profile != nil) { importPair() }
-			// One importer for both files: SwiftUI only honors one per view.
-			.fileImporter(isPresented: $showPicker, allowedContentTypes: [pickerType]) { result in
-				switch result {
-				case .success(let url):
-					if pickerType == .pkcs12 { p12 = url } else { profile = url }
-				case .failure(let error):
-					showAlert(L("Could not open file"), error.localizedDescription)
-				}
-			}
 		}
 	}
 
 	private func pick(_ type: UTType) {
-		pickerType = type
-		showPicker = true
+		pickFile([type]) { url in
+			if type == .pkcs12 { p12 = url } else { profile = url }
+		}
 	}
 
 	private func importPair() {
 		guard let p12, let profile else { return }
-		let p12Access = p12.startAccessingSecurityScopedResource()
-		let profileAccess = profile.startAccessingSecurityScopedResource()
-		defer {
-			if p12Access { p12.stopAccessingSecurityScopedResource() }
-			if profileAccess { profile.stopAccessingSecurityScopedResource() }
-		}
 		do {
 			try certificates.importCertificate(p12: p12, profile: profile, password: password)
+			// The picker's copies; the store keeps its own.
+			try? FileManager.default.removeItem(at: p12)
+			try? FileManager.default.removeItem(at: profile)
 			haptic(.success)
 			dismiss()
 		} catch {

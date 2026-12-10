@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import PartyUI
 
 // Glue between Nitera and PartyUI. PartyUI supplies every component; this
@@ -45,14 +46,56 @@ func prompt(_ title: String, placeholder: String, text: String, completion: @esc
 	}
 }
 
+// MARK: - UIKit screens
+
+/// The controller on top of everything (sheets included), to present from.
+@MainActor
+private func topViewController() -> UIViewController? {
+	guard let scene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+	      let window = scene.windows.first(where: \.isKeyWindow) ?? scene.windows.first,
+	      var top = window.rootViewController else { return nil }
+	while let presented = top.presentedViewController { top = presented }
+	return top
+}
+
+/// UIKit's file picker in copy mode. SwiftUI's fileImporter opens files in
+/// place, and in self-signed apps tapping a file there does nothing. The copy
+/// lands in tmp/<bundle id>-Inbox; delete it once used.
+@MainActor
+func pickFile(_ types: [UTType], then completion: @escaping (URL) -> Void) {
+	guard let top = topViewController() else { return }
+	let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+	let delegate = FilePickerDelegate(completion)
+	FilePickerDelegate.current = delegate
+	picker.delegate = delegate
+	top.present(picker, animated: true)
+}
+
+@MainActor
+private final class FilePickerDelegate: NSObject, UIDocumentPickerDelegate {
+	/// The picker holds its delegate weakly; this keeps the open one alive.
+	static var current: FilePickerDelegate?
+	private let completion: (URL) -> Void
+
+	init(_ completion: @escaping (URL) -> Void) {
+		self.completion = completion
+	}
+
+	func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+		Self.current = nil
+		if let url = urls.first { completion(url) }
+	}
+
+	func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+		Self.current = nil
+	}
+}
+
 /// Share sheet for a file. PartyUI's `presentShareSheet` leaves the iPad
 /// popover unanchored, which crashes there.
 @MainActor
 func share(_ url: URL) {
-	guard let scene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
-	      let window = scene.windows.first(where: \.isKeyWindow) ?? scene.windows.first,
-	      var top = window.rootViewController else { return }
-	while let presented = top.presentedViewController { top = presented }
+	guard let top = topViewController() else { return }
 	let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
 	if let popover = controller.popoverPresentationController {
 		popover.sourceView = top.view

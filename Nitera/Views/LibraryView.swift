@@ -11,7 +11,6 @@ extension UTType {
 
 struct LibraryView: View {
 	@EnvironmentObject private var library: LibraryStore
-	@State private var showImporter = false
 
 	var body: some View {
 		NavigationStack {
@@ -42,7 +41,7 @@ struct LibraryView: View {
 				}
 
 				Section {
-					Button { showImporter = true } label: {
+					Button { pickFile([.ipa]) { library.importIPA(from: $0) } } label: {
 						NavigationLabel(
 							text: L("Import app"),
 							icon: "plus",
@@ -55,12 +54,6 @@ struct LibraryView: View {
 			}
 			.navigationTitle("Library")
 			.navigationBarTitleDisplayMode(.large)
-			.fileImporter(isPresented: $showImporter, allowedContentTypes: [.ipa]) { result in
-				switch result {
-				case .success(let url): library.importIPA(from: url)
-				case .failure(let error): showAlert(L("Could not open file"), error.localizedDescription)
-				}
-			}
 		}
 	}
 
