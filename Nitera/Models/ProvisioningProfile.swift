@@ -12,14 +12,6 @@ struct ProvisioningProfile {
 	let applicationIdentifier: String
 	let expirationDate: Date
 
-	var isWildcard: Bool { applicationIdentifier.hasSuffix("*") }
-
-	/// The bundle id an explicit (non-wildcard) profile is locked to.
-	var explicitBundleID: String? {
-		guard !isWildcard, let dot = applicationIdentifier.firstIndex(of: ".") else { return nil }
-		return String(applicationIdentifier[applicationIdentifier.index(after: dot)...])
-	}
-
 	init(contentsOf url: URL) throws {
 		let data = try Data(contentsOf: url)
 		guard

@@ -123,12 +123,12 @@ func profile(_ appID: String) -> URL {
 
 if let explicit = try? ProvisioningProfile(contentsOf: profile("ABCDE12345.com.example.app")) {
 	check(explicit.name == "Test Profile" && explicit.teamID == "ABCDE12345", "profile fields")
-	check(explicit.explicitBundleID == "com.example.app", "explicit bundle id")
+	check(explicit.applicationIdentifier == "ABCDE12345.com.example.app", "application identifier")
 } else {
 	check(false, "explicit profile parses")
 }
 if let wildcard = try? ProvisioningProfile(contentsOf: profile("ABCDE12345.*")) {
-	check(wildcard.isWildcard && wildcard.explicitBundleID == nil, "wildcard profile")
+	check(wildcard.applicationIdentifier == "ABCDE12345.*", "wildcard profile")
 } else {
 	check(false, "wildcard profile parses")
 }

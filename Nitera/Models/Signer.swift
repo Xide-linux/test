@@ -24,7 +24,6 @@ enum Signer {
 
 		guard !app.isEncrypted else { throw NiteraError.encryptedApp }
 		guard let password = SecretStore.load(for: certificate.id) else { throw NiteraError.missingPassword }
-		let profile = try ProvisioningProfile(contentsOf: certificate.profileURL)
 
 		let fileManager = FileManager.default
 		let work = Paths.temporary("Sign")
@@ -32,11 +31,7 @@ enum Signer {
 		let bundle = work.appendingPathComponent(app.bundleName, isDirectory: true)
 		try fileManager.copyItem(at: app.originalBundle, to: bundle)
 
-		var bundleID = options.bundleID.nonEmpty ?? app.bundleID
-		if let locked = profile.explicitBundleID, locked != bundleID {
-			AppLog.shared.append("Profile only allows \(locked); using it as the bundle id")
-			bundleID = locked
-		}
+		let bundleID = options.bundleID.nonEmpty ?? app.bundleID
 		let name = options.name.nonEmpty ?? app.name
 		if name != app.name {
 			renameLocalizations(in: bundle, to: name)
@@ -46,13 +41,6 @@ enum Signer {
 			try? fileManager.removeItem(at: bundle.appendingPathComponent(leftover))
 		}
 		removeSupportedDevices(in: bundle)
-		// An explicit profile covers one bundle id and extensions need their own, so iOS would refuse the whole app.
-		if profile.explicitBundleID != nil {
-			for folder in ["PlugIns", "Extensions"] where fileManager.fileExists(atPath: bundle.appendingPathComponent(folder).path) {
-				try? fileManager.removeItem(at: bundle.appendingPathComponent(folder))
-				AppLog.shared.append("Removed \(folder): this certificate's profile allows only one bundle id")
-			}
-		}
 		if options.includeCertificate {
 			try BundledCertificate.embed(p12: certificate.p12URL, profile: certificate.profileURL, password: password, in: bundle)
 			AppLog.shared.append("Included \(certificate.name) for import on first launch")
