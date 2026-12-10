@@ -8,6 +8,7 @@ struct AppDetailView: View {
 	@EnvironmentObject private var certificates: CertificateStore
 	@State private var name = ""
 	@State private var bundleID = ""
+	@State private var includeCertificate = false
 	@State private var showInstall = false
 	@State private var isExporting = false
 
@@ -24,6 +25,8 @@ struct AppDetailView: View {
 
 	private func content(_ app: LibraryApp) -> some View {
 		let isSigning = library.signingIDs.contains(app.id)
+		// Only Nitera reads a bundled certificate; anywhere else it would just leak the p12.
+		let isNitera = app.bundleID == "cc.nitera"
 		return List {
 			Section {
 				HStack(spacing: 14) {
@@ -76,10 +79,18 @@ struct AppDetailView: View {
 						.textInputAutocapitalization(.never)
 						.autocorrectionDisabled()
 				}
+				if isNitera {
+					ControlRow(title: L("Include certificate"), icon: "key") {
+						Toggle(L("Include certificate"), isOn: $includeCertificate)
+							.labelsHidden()
+					}
+				}
 			} header: {
 				HeaderLabel(text: L("Signing"), icon: "signature")
 			} footer: {
-				Text(L("Leave a field empty to keep the app's own value."))
+				Text(isNitera
+					? L("Leave a field empty to keep the app's own value. Include certificate puts this certificate and its password inside the signed Nitera, which imports them on first launch.")
+					: L("Leave a field empty to keep the app's own value."))
 			}
 
 			if let signed = app.signed {
@@ -132,7 +143,7 @@ struct AppDetailView: View {
 		guard certificate.expiresAt > Date() else {
 			return showAlert(L("Certificate expired"), L("Apps signed with an expired certificate won't install. Import a current one."))
 		}
-		let options = SigningOptions(name: name, bundleID: bundleID)
+		let options = SigningOptions(name: name, bundleID: bundleID, includeCertificate: includeCertificate)
 		if certificate.status == .revoked {
 			confirm(L("Certificate revoked"), L("Apps signed with a revoked certificate won't open. Sign anyway?"), actionLabel: L("Sign")) {
 				library.sign(app.id, with: certificate, options: options)

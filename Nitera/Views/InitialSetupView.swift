@@ -7,6 +7,7 @@ import PartyUI
 struct InitialSetupView: View {
 	let accept: () -> Void
 
+	@EnvironmentObject private var certificates: CertificateStore
 	@State private var step: Step = .welcome
 
 	private enum Step: Int, CaseIterable {
@@ -68,11 +69,20 @@ struct InitialSetupView: View {
 	@ViewBuilder
 	private var certificateStep: some View {
 		Section {
-			PlainAlert(
-				title: L("You need a signing certificate"),
-				icon: "checkmark.seal",
-				text: L("A .p12 file, its password and a .mobileprovision that includes this device. You can import them later from the Certificates tab.")
-			)
+			// A build can arrive with the user's certificate already imported.
+			if let certificate = certificates.selected {
+				PlainAlert(
+					title: L("Your certificate is ready"),
+					icon: "checkmark.seal.fill",
+					text: "\(certificate.name) \(L("is imported and selected."))"
+				)
+			} else {
+				PlainAlert(
+					title: L("You need a signing certificate"),
+					icon: "checkmark.seal",
+					text: L("A .p12 file, its password and a .mobileprovision that includes this device. You can import them later from the Certificates tab.")
+				)
+			}
 		} header: {
 			HeaderLabel(text: L("Certificate"), icon: "checkmark.seal")
 		}

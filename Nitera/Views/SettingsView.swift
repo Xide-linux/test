@@ -40,10 +40,10 @@ struct SettingsView: View {
 				}
 
 				Section {
-					LinkCreditCell(name: "Nouvborne", description: L("Nitera developer"), url: "https://github.com/Nouvborne")
-					LinkCreditCell(name: "zsign", description: L("Signing engine, by zhlynn and claration"), url: "https://github.com/zhlynn/zsign")
-					LinkCreditCell(name: "Jailbreak.party", description: "PartyUI", url: "https://github.com/jailbreakdotparty/PartyUI")
-					LinkCreditCell(name: "ZIPFoundation", description: L("IPA unpacking, by Thomas Zoechling"), url: "https://github.com/weichsel/ZIPFoundation")
+					CreditRow(name: "Nouvborne", role: L("Nitera developer"), url: "https://github.com/Nouvborne", avatar: "Nouvborne")
+					CreditRow(name: "zsign", role: L("Signing engine, by zhlynn and claration"), url: "https://github.com/zhlynn/zsign", avatar: "zhlynn")
+					CreditRow(name: "Jailbreak.party", role: "PartyUI", url: "https://github.com/jailbreakdotparty/PartyUI", avatar: "jailbreakdotparty")
+					CreditRow(name: "ZIPFoundation", role: L("IPA unpacking, by Thomas Zoechling"), url: "https://github.com/weichsel/ZIPFoundation", avatar: "weichsel")
 				} header: {
 					HeaderLabel(text: L("Credits"), icon: "heart")
 				}
@@ -51,6 +51,25 @@ struct SettingsView: View {
 			.navigationTitle("Settings")
 			.navigationBarTitleDisplayMode(.large)
 		}
+	}
+}
+
+/// A credits row with a GitHub avatar (`avatar` is the login).
+private struct CreditRow: View {
+	let name: String
+	let role: String
+	let url: String
+	let avatar: String
+	@State private var image: UIImage? = nil
+
+	var body: some View {
+		// A blank image until the picture arrives keeps the row height steady.
+		LinkCreditCell(image: Image(uiImage: image ?? UIImage()), name: name, description: role, url: url)
+			.task {
+				if let loaded = await AvatarCache.data(for: avatar).flatMap(UIImage.init(data:)) {
+					image = loaded
+				}
+			}
 	}
 }
 

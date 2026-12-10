@@ -1,6 +1,6 @@
 // Self-check for Nitera's hand-written parsers and install server. Runs on the
 // macOS CI runner (see build.yml); compiled together with the app files it
-// tests, which only need Foundation and Network.
+// tests, which need no UIKit.
 import Foundation
 
 /// Stand-in for the app's error type, which lives next to SwiftUI code.
@@ -135,6 +135,43 @@ if let wildcard = try? ProvisioningProfile(contentsOf: profile("ABCDE12345.*")) 
 let junk = scratch.appendingPathComponent("junk.mobileprovision")
 try Data("nope".utf8).write(to: junk)
 check((try? ProvisioningProfile(contentsOf: junk)) == nil, "junk profile rejected")
+
+// MARK: - Avatar cache
+
+let avatar = scratch.appendingPathComponent("avatar")
+check(!AvatarCache.isFresh(avatar), "missing avatar is stale")
+try Data([1, 2, 3]).write(to: avatar)
+check(AvatarCache.isFresh(avatar), "new avatar is fresh")
+for (hours, fresh) in [(11.0, true), (13.0, false)] {
+	try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -hours * 3600)], ofItemAtPath: avatar.path)
+	check(AvatarCache.isFresh(avatar) == fresh, "avatar \(hours)h old")
+}
+
+// MARK: - Bundled certificate
+
+let bareApp = scratch.appendingPathComponent("Nitera.app")
+try FileManager.default.createDirectory(at: bareApp, withIntermediateDirectories: true)
+check(BundledCertificate(in: bareApp) == nil, "no bundled certificate")
+
+let p12 = scratch.appendingPathComponent("user.p12")
+try Data("p12".utf8).write(to: p12)
+let wildcardProfile = profile("ABCDE12345.*")
+try BundledCertificate.embed(p12: p12, profile: wildcardProfile, password: "hunter2", in: bareApp)
+try BundledCertificate.embed(p12: p12, profile: wildcardProfile, password: "hunter2", in: bareApp) // replaces
+let embedded = BundledCertificate(in: bareApp)
+check(embedded?.password == "hunter2", "embedded password reads back")
+check(embedded.flatMap { try? Data(contentsOf: $0.p12) } == Data("p12".utf8), "embedded p12 reads back")
+check(embedded.flatMap { try? ProvisioningProfile(contentsOf: $0.profile) } != nil, "embedded profile parses")
+
+// Put there by a script: its own file names, and echo's trailing newline.
+let scripted = scratch.appendingPathComponent("Scripted.app/Certificate")
+try FileManager.default.createDirectory(at: scripted, withIntermediateDirectories: true)
+try FileManager.default.copyItem(at: p12, to: scripted.appendingPathComponent("Jane.P12"))
+try FileManager.default.copyItem(at: profile("ABCDE12345.com.example.app"), to: scripted.appendingPathComponent("Jane.mobileprovision"))
+try Data("pass\n".utf8).write(to: scripted.appendingPathComponent("password.txt"))
+let scriptedCertificate = BundledCertificate(in: scripted.deletingLastPathComponent())
+check(scriptedCertificate?.password == "pass", "password newline trimmed")
+check(scriptedCertificate != nil && scriptedCertificate?.fingerprint != embedded?.fingerprint, "new profile, new fingerprint")
 
 try? FileManager.default.removeItem(at: scratch)
 if failures > 0 {

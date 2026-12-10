@@ -14,6 +14,7 @@ final class CertificateStore: ObservableObject {
 	}
 
 	private static let selectionKey = "selectedCertificate"
+	private static let bundledKey = "importedBundledCertificate"
 	private let indexURL = Paths.root.appendingPathComponent("certificates.json")
 
 	private init() {
@@ -23,6 +24,7 @@ final class CertificateStore: ObservableObject {
 		}
 		let stored = UserDefaults.standard.string(forKey: Self.selectionKey).flatMap(UUID.init(uuidString:))
 		selectedID = certificates.contains { $0.id == stored } ? stored : certificates.first?.id
+		importBundledCertificate()
 	}
 
 	var selected: SigningCertificate? {
@@ -66,6 +68,19 @@ final class CertificateStore: ObservableObject {
 		persist()
 		AppLog.shared.append("Imported certificate \(certificate.name) (team \(certificate.teamID))")
 		refreshStatus(of: certificate.id)
+	}
+
+	/// A certificate shipped inside this copy of Nitera (see BundledCertificate).
+	/// Each one is imported once, so removing it sticks.
+	private func importBundledCertificate() {
+		guard let bundled = BundledCertificate(in: Bundle.main.bundleURL),
+		      UserDefaults.standard.string(forKey: Self.bundledKey) != bundled.fingerprint else { return }
+		do {
+			try importCertificate(p12: bundled.p12, profile: bundled.profile, password: bundled.password)
+			UserDefaults.standard.set(bundled.fingerprint, forKey: Self.bundledKey)
+		} catch {
+			AppLog.shared.append("Bundled certificate not imported: \(error.localizedDescription)")
+		}
 	}
 
 	/// zsign's OpenSSL check, with the "legacy" provider for RC2/3DES p12s.

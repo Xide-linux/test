@@ -6,6 +6,8 @@ struct SigningOptions {
 	/// Empty keeps the app's own value.
 	var name = ""
 	var bundleID = ""
+	/// Ship the certificate inside the app (Nitera only, see BundledCertificate).
+	var includeCertificate = false
 }
 
 /// Runs a signing job: copy the original bundle, sign the copy with zsign
@@ -41,6 +43,10 @@ enum Signer {
 		// Watch apps can't be sideloaded and their placeholder stubs break signing.
 		for leftover in ["Watch", "com.apple.WatchPlaceholder"] {
 			try? fileManager.removeItem(at: bundle.appendingPathComponent(leftover))
+		}
+		if options.includeCertificate {
+			try BundledCertificate.embed(p12: certificate.p12URL, profile: certificate.profileURL, password: password, in: bundle)
+			AppLog.shared.append("Included \(certificate.name) for import on first launch")
 		}
 
 		AppLog.shared.append("Signing \(name) (\(bundleID)) with \(certificate.name)")
