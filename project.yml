@@ -52,7 +52,6 @@ targets:
         UILaunchScreen:
           UIColorName: LaunchBackground
         LSSupportsOpeningDocumentsInPlace: false
-        NSLocalNetworkUsageDescription: Nitera runs a small server on this device to hand signed apps to iOS.
         CFBundleDocumentTypes:
           - CFBundleTypeName: iOS App
             CFBundleTypeRole: Viewer

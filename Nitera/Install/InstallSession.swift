@@ -8,13 +8,17 @@ import UIKit
 @MainActor
 final class InstallSession: ObservableObject {
 	enum Step: Int {
-		case sign, package, confirm, send
+		case sign, package, confirm, send, install
 	}
 
 	@Published private(set) var step: Step = .sign
 	/// Share of the IPA iOS has fetched so far, during `.send`.
 	@Published private(set) var sentFraction: Double = 0
+	/// iOS's own progress installing it, during `.install`.
+	@Published private(set) var installFraction: Double = 0
 	@Published private(set) var isFinished = false
+	/// iOS reported the install itself, not just receiving the IPA.
+	@Published private(set) var isConfirmed = false
 	@Published private(set) var failure: String?
 	@Published var showSafari = false
 	private(set) var pageURL: URL?
@@ -73,7 +77,7 @@ final class InstallSession: ObservableObject {
 		let server = InstallServer(ipaURL: ipa)
 		server.onProgress = { sent, total in
 			Task { @MainActor in
-				guard !self.isFinished else { return }
+				guard self.step.rawValue <= Step.send.rawValue else { return }
 				self.step = .send
 				self.sentFraction = Double(sent) / Double(max(total, 1))
 				self.showSafari = false
@@ -81,11 +85,11 @@ final class InstallSession: ObservableObject {
 		}
 		server.onComplete = {
 			Task { @MainActor in
-				self.step = .send
+				guard self.step.rawValue <= Step.send.rawValue else { return } // a repeat download
 				self.sentFraction = 1
-				self.isFinished = true
-				AppLog.shared.append("Delivered \(signed.name) to iOS")
-				haptic(.success)
+				self.step = .install
+				AppLog.shared.append("Sent \(signed.name) to iOS")
+				self.followInstall(of: signed.bundleID, name: signed.name)
 			}
 		}
 		self.server = server
@@ -103,9 +107,8 @@ final class InstallSession: ObservableObject {
 	}
 
 	private func publish(port: UInt16, server: InstallServer, version: String, signed: LibraryApp.SignedInfo) {
-		// appstored fetches over the Wi-Fi address; localhost covers being offline.
-		let host = LocalNetwork.wifiAddress() ?? "127.0.0.1"
-		let payload = "http://\(host):\(port)/app.ipa"
+		// iOS fetches the IPA from this same device: loopback needs no Wi-Fi and no local network permission.
+		let payload = "http://127.0.0.1:\(port)/app.ipa"
 		let manifest = "https://api.palera.in/genPlist?bundleid=\(Self.encode(signed.bundleID))"
 			+ "&name=\(Self.encode(signed.name))&version=\(Self.encode(version))&fetchurl=\(Self.encode(payload))"
 		let itms = "itms-services://?action=download-manifest&url=\(Self.encode(manifest))"
@@ -117,6 +120,32 @@ final class InstallSession: ObservableObject {
 		pageURL = URL(string: "http://127.0.0.1:\(port)/install")
 		step = .confirm
 		showSafari = pageURL != nil
+	}
+
+	/// Watches the progress iOS draws on the Home Screen icon until it goes away.
+	private func followInstall(of bundleID: String, name: String) {
+		Task {
+			var seen = false
+			for tick in 0..<1200 { // 4 checks a second, 5 minutes at most
+				guard !isStopped else { return }
+				// The lookup is a synchronous call into iOS; keep it off the main thread.
+				let raw = await Task.detached { Workspace.installProgress(for: bundleID)?.fractionCompleted }.value
+				if let raw, raw > 0, raw < 1 {
+					seen = true
+					// iOS counts the download too; its own install runs from about 0.6 to 0.9.
+					installFraction = max(installFraction, min(max((raw - 0.6) / 0.3, 0), 1))
+				} else if seen || tick >= 80 { // gone after showing up, or never showed up in 20 s
+					break
+				}
+				try? await Task.sleep(nanoseconds: 250_000_000)
+			}
+			guard !isStopped else { return }
+			installFraction = 1
+			isConfirmed = seen
+			isFinished = true
+			AppLog.shared.append(seen ? "Installed \(name)" : "iOS didn't report install progress for \(name)")
+			haptic(.success)
+		}
 	}
 
 	private func fail(_ message: String) {

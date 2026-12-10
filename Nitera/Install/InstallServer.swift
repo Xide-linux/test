@@ -24,7 +24,10 @@ final class InstallServer {
 	/// Starts listening on a free port; `ready` gets the port (or the error) once.
 	func start(ready: @escaping @Sendable (Result<UInt16, Error>) -> Void) {
 		do {
-			let listener = try NWListener(using: .tcp, on: .any)
+			let parameters = NWParameters.tcp
+			// The IPA only ever goes to iOS on this same device, so nothing on the network can fetch it.
+			parameters.requiredInterfaceType = .loopback
+			let listener = try NWListener(using: parameters, on: .any)
 			listener.stateUpdateHandler = { [weak self, weak listener] state in
 				guard let self, !self.didReportReady else { return }
 				switch state {
@@ -219,29 +222,5 @@ final class InstallServer {
 		default:
 			return nil
 		}
-	}
-}
-
-/// The device's Wi-Fi IPv4 address, which appstored can reach; nil off Wi-Fi.
-enum LocalNetwork {
-	static func wifiAddress() -> String? {
-		var interfaces: UnsafeMutablePointer<ifaddrs>?
-		guard getifaddrs(&interfaces) == 0, let first = interfaces else { return nil }
-		defer { freeifaddrs(interfaces) }
-
-		var pointer: UnsafeMutablePointer<ifaddrs>? = first
-		while let current = pointer {
-			let interface = current.pointee
-			if let address = interface.ifa_addr,
-			   address.pointee.sa_family == UInt8(AF_INET),
-			   String(cString: interface.ifa_name) == "en0" {
-				var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-				if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
-					return String(cString: host)
-				}
-			}
-			pointer = interface.ifa_next
-		}
-		return nil
 	}
 }

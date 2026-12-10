@@ -22,7 +22,8 @@ func whenReadyToSign(_ app: LibraryApp, with certificate: SigningCertificate?, _
 	}
 }
 
-/// Sign, package, confirm, send: the whole install as a checklist.
+/// Sign, package, confirm, send, install: the whole install as a checklist,
+/// with the overall progress drawn over the app icon like the Home Screen does.
 struct InstallSheet: View {
 	let appID: UUID
 
@@ -43,6 +44,7 @@ struct InstallSheet: View {
 					Section {
 						HStack(spacing: 14) {
 							AppIcon(image: app.icon)
+								.overlay { progressOverlay }
 							VStack(alignment: .leading) {
 								Text(app.displayName)
 									.font(.title3.weight(.semibold))
@@ -58,6 +60,7 @@ struct InstallSheet: View {
 					row(.package, L("Package"))
 					row(.confirm, L("Confirm on iOS"))
 					row(.send, L("Send to iOS"), detail: session.step == .send ? "\(Int(session.sentFraction * 100))%" : "")
+					row(.install, L("Install"), detail: session.step == .install && !session.isFinished ? "\(Int(session.installFraction * 100))%" : "")
 				} header: {
 					HeaderLabel(text: L("Progress"), icon: "list.bullet")
 				}
@@ -90,11 +93,18 @@ struct InstallSheet: View {
 			PlainAlert(title: L("Install failed"), icon: "xmark.octagon.fill", text: failure, color: Theme.destructive)
 		} else if session.isFinished {
 			PlainAlert(
-				title: L("Sent to iOS"),
+				title: session.isConfirmed ? L("Installed") : L("Sent to iOS"),
 				icon: "checkmark.circle.fill",
-				text: L("The app is installing. Check your Home Screen."),
+				text: session.isConfirmed ? L("It's on your Home Screen.") : L("The app is installing. Check your Home Screen."),
 				color: Theme.affirmative
 			)
+			if let bundleID = library.app(appID)?.displayBundleID {
+				Button { Workspace.open(bundleID) } label: {
+					NavigationLabel(text: L("Open"), icon: "arrow.up.forward.app", showChevron: false)
+				}
+			}
+		} else if session.step == .install {
+			PlainAlert(icon: "gearshape.2", text: L("iOS is installing the app. Keep Nitera open."))
 		} else if session.step == .confirm {
 			PlainAlert(
 				title: L("Confirm the install"),
@@ -109,6 +119,42 @@ struct InstallSheet: View {
 		} else {
 			PlainAlert(icon: "hourglass", text: L("Keep Nitera open while it gets the app ready."))
 		}
+	}
+
+	@ViewBuilder
+	private var progressOverlay: some View {
+		if !session.isFinished && session.failure == nil {
+			ZStack {
+				Circle()
+					.stroke(Color.white.opacity(0.3), lineWidth: 3)
+				Circle()
+					.trim(from: 0, to: overallProgress)
+					.stroke(Color.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+					.rotationEffect(.degrees(-90))
+			}
+			.frame(width: 26, height: 26)
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+			.background(Color.black.opacity(0.45))
+			.clipShape(RoundedRectangle(cornerRadius: iconCornerRadius))
+			.animation(.easeInOut(duration: 0.3), value: overallProgress)
+		}
+	}
+
+	/// Rough shares of the whole job, so the ring keeps moving forward.
+	private var overallProgress: Double {
+		switch session.step {
+		case .sign: return 0.05
+		case .package: return 0.15
+		case .confirm: return 0.2
+		case .send: return 0.2 + 0.4 * session.sentFraction
+		case .install: return 0.6 + 0.4 * session.installFraction
+		}
+	}
+
+	/// Matches PartyUI's AppIcon.
+	private var iconCornerRadius: CGFloat {
+		if #available(iOS 19.0, *) { return 14 }
+		return 10
 	}
 
 	private enum RowState { case done, active, pending, failed }
