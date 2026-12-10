@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// App-wide activity log: imports, signing (including zsign's own output) and

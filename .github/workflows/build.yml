@@ -25,6 +25,14 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
+      - name: Self-check
+        run: |
+          mkdir -p build
+          xcrun swiftc -target "$(uname -m)-apple-macos13" -o build/selfcheck Tests/SelfCheck/main.swift \
+            Nitera/Install/InstallServer.swift Nitera/Support/AppLog.swift \
+            Nitera/Models/MachOScanner.swift Nitera/Models/ProvisioningProfile.swift
+          build/selfcheck
+
       - name: Generate project
         run: |
           brew install xcodegen

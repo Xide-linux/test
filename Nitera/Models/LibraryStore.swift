@@ -48,7 +48,7 @@ final class LibraryStore: ObservableObject {
 				if url.path.contains("Inbox/") { try? FileManager.default.removeItem(at: url) }
 			}
 			do {
-				let app = try Self.unpack(url) { fraction in
+				let app = try LibraryStore.unpack(url) { fraction in
 					Task { @MainActor in
 						if LibraryStore.shared.importProgress != nil {
 							LibraryStore.shared.importProgress = fraction
