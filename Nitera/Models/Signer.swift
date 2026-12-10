@@ -2,7 +2,8 @@ import Foundation
 import Zsign
 import ZIPFoundation
 
-struct SigningOptions {
+/// Saved per app, so every install and export uses the same choices.
+struct SigningOptions: Codable, Hashable {
 	/// Empty keeps the app's own value.
 	var name = ""
 	var bundleID = ""

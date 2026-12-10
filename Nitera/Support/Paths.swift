@@ -44,6 +44,7 @@ enum NiteraError: LocalizedError {
 	case missingPassword
 	case noCertificate
 	case signingFailed
+	case alreadySigning
 	case profileNotEmbedded
 	case notSigned
 
@@ -57,6 +58,7 @@ enum NiteraError: LocalizedError {
 		case .missingPassword: return L("The certificate's password is missing. Remove the certificate and import it again.")
 		case .noCertificate: return L("Import and select a certificate first.")
 		case .signingFailed: return L("Signing failed. Settings > Logs has zsign's output.")
+		case .alreadySigning: return L("This app is already being signed.")
 		case .profileNotEmbedded: return L("Signing finished but the provisioning profile wasn't embedded, so iOS would refuse the app.")
 		case .notSigned: return L("Sign the app first.")
 		}

@@ -122,32 +122,34 @@ final class LibraryStore: ObservableObject {
 
 	// MARK: - Signing
 
-	func sign(_ id: UUID, with certificate: SigningCertificate, options: SigningOptions) {
-		guard let app = self.app(id), !signingIDs.contains(id) else { return }
+	/// Installs and exports both sign first, so they always carry the current
+	/// certificate and options. Returns the app with its new signed copy.
+	func sign(_ id: UUID, with certificate: SigningCertificate) async throws -> LibraryApp {
+		guard let app = self.app(id) else { throw NiteraError.invalidApp }
+		guard !signingIDs.contains(id) else { throw NiteraError.alreadySigning }
 		signingIDs.insert(id)
+		defer { signingIDs.remove(id) }
 
-		Task.detached(priority: .userInitiated) {
-			let result = Result { try Signer.sign(app: app, certificate: certificate, options: options) }
-			await MainActor.run {
-				LibraryStore.shared.finishSigning(id, result: result)
-			}
-		}
-	}
-
-	private func finishSigning(_ id: UUID, result: Result<LibraryApp.SignedInfo, Error>) {
-		signingIDs.remove(id)
-		switch result {
-		case .success(let signed):
-			guard let index = apps.firstIndex(where: { $0.id == id }) else { return }
+		let options = app.options ?? SigningOptions()
+		do {
+			let signed = try await Task.detached(priority: .userInitiated) {
+				try Signer.sign(app: app, certificate: certificate, options: options)
+			}.value
+			guard let index = apps.firstIndex(where: { $0.id == id }) else { throw NiteraError.invalidApp }
 			apps[index].signed = signed
 			persist()
 			AppLog.shared.append("Signed \(signed.name) with \(signed.certificateName)")
-			haptic(.success)
-		case .failure(let error):
+			return apps[index]
+		} catch {
 			AppLog.shared.append("Signing failed: \(error.localizedDescription)")
-			haptic(.error)
-			showAlert(L("Signing failed"), error.localizedDescription)
+			throw error
 		}
+	}
+
+	func setOptions(_ id: UUID, _ options: SigningOptions) {
+		guard let index = apps.firstIndex(where: { $0.id == id }) else { return }
+		apps[index].options = options
+		persist()
 	}
 
 	// MARK: - Removal

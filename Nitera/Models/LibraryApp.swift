@@ -21,6 +21,8 @@ struct LibraryApp: Codable, Identifiable, Hashable {
 	var iconFile: String?
 	var isEncrypted: Bool
 	var signed: SignedInfo?
+	/// Optional so libraries saved before options existed still load.
+	var options: SigningOptions?
 
 	var directory: URL { Paths.apps.appendingPathComponent(id.uuidString, isDirectory: true) }
 

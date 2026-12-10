@@ -11,6 +11,8 @@ extension UTType {
 
 struct LibraryView: View {
 	@EnvironmentObject private var library: LibraryStore
+	@EnvironmentObject private var certificates: CertificateStore
+	@State private var installing: LibraryApp?
 
 	var body: some View {
 		NavigationStack {
@@ -28,7 +30,9 @@ struct LibraryView: View {
 					}
 					ForEach(library.apps) { app in
 						NavigationLink { AppDetailView(appID: app.id) } label: {
-							AppRow(app: app, isSigning: library.signingIDs.contains(app.id))
+							AppRow(app: app, isSigning: library.signingIDs.contains(app.id)) {
+								whenReadyToSign(app, with: certificates.selected) { installing = app }
+							}
 						}
 						.swipeActions {
 							Button(role: .destructive) { confirmDelete(app) } label: {
@@ -54,6 +58,7 @@ struct LibraryView: View {
 			}
 			.navigationTitle("Library")
 			.navigationBarTitleDisplayMode(.large)
+			.sheet(item: $installing) { InstallSheet(appID: $0.id) }
 		}
 	}
 
@@ -69,6 +74,8 @@ struct LibraryView: View {
 struct AppRow: View {
 	let app: LibraryApp
 	var isSigning = false
+	/// Shows an App Store style Install button when set.
+	var onInstall: (() -> Void)? = nil
 
 	var body: some View {
 		HStack(spacing: 14) {
@@ -84,6 +91,11 @@ struct AppRow: View {
 				status
 			}
 			.frame(maxWidth: .infinity, alignment: .leading)
+			if let onInstall, !app.isEncrypted {
+				Button(L("Install"), action: onInstall)
+					.buttonStyle(GetButtonStyle())
+					.disabled(isSigning)
+			}
 		}
 	}
 

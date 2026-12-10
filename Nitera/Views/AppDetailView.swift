@@ -6,9 +6,6 @@ struct AppDetailView: View {
 
 	@EnvironmentObject private var library: LibraryStore
 	@EnvironmentObject private var certificates: CertificateStore
-	@State private var name = ""
-	@State private var bundleID = ""
-	@State private var includeCertificate = false
 	@State private var showInstall = false
 	@State private var isExporting = false
 
@@ -27,6 +24,7 @@ struct AppDetailView: View {
 		let isSigning = library.signingIDs.contains(app.id)
 		// Only Nitera reads a bundled certificate; anywhere else it would just leak the p12.
 		let isNitera = app.bundleID == "cc.nitera"
+		let options = optionsBinding(app.id)
 		return List {
 			Section {
 				HStack(spacing: 14) {
@@ -38,6 +36,22 @@ struct AppDetailView: View {
 							.foregroundStyle(.secondary)
 					}
 					.frame(maxWidth: .infinity, alignment: .leading)
+				}
+			}
+
+			Section {
+				Button { install(app) } label: {
+					ButtonLabel(
+						text: isExporting ? L("Exporting…") : (isSigning ? L("Signing…") : L("Install")),
+						icon: isSigning || isExporting ? "showMeProgressPlease" : "arrow.down.app"
+					)
+				}
+				.buttonStyle(FancyButtonStyle(shape: RoundedRectangle(cornerRadius: cornerRad.component)))
+				.disabled(app.isEncrypted || certificates.selected == nil || isSigning || isExporting)
+				.cardRow()
+			} footer: {
+				if let certificate = certificates.selected, !app.isEncrypted {
+					Text("\(L("Signs with")) \(certificate.name) \(L("first, then installs."))")
 				}
 			}
 
@@ -70,23 +84,23 @@ struct AppDetailView: View {
 				HStack(spacing: 10) {
 					Image(systemName: "textformat")
 						.frame(width: 22, height: 22, alignment: .center)
-					TextField(app.name, text: $name)
+					TextField(app.name, text: options.name)
 				}
 				HStack(spacing: 10) {
 					Image(systemName: "number")
 						.frame(width: 22, height: 22, alignment: .center)
-					TextField(app.bundleID, text: $bundleID)
+					TextField(app.bundleID, text: options.bundleID)
 						.textInputAutocapitalization(.never)
 						.autocorrectionDisabled()
 				}
 				if isNitera {
 					ControlRow(title: L("Include certificate"), icon: "key") {
-						Toggle(L("Include certificate"), isOn: $includeCertificate)
+						Toggle(L("Include certificate"), isOn: options.includeCertificate)
 							.labelsHidden()
 					}
 				}
 			} header: {
-				HeaderLabel(text: L("Signing"), icon: "signature")
+				HeaderLabel(text: L("Options"), icon: "slider.horizontal.3")
 			} footer: {
 				Text(isNitera
 					? L("Leave a field empty to keep the app's own value. Include certificate puts this certificate and its password inside the signed Nitera, which imports them on first launch.")
@@ -97,77 +111,55 @@ struct AppDetailView: View {
 				Section {
 					let expiry = expiryDescription(signed.expiresAt)
 					PlainAlert(
-						title: L("Signed"),
+						title: L("Last signed"),
 						icon: "checkmark.seal.fill",
 						text: "\(signed.certificateName) · \(expiry.text)",
 						color: expiry.color
 					)
 				}
 			}
-
-			Section {
-				Button { showInstall = true } label: {
-					NavigationLabel(
-						text: L("Install"),
-						icon: "arrow.down.app",
-						footer: app.signed == nil ? L("Sign the app first.") : "",
-						showChevron: false
-					)
-				}
-				.disabled(app.signed == nil || isSigning)
-				Button { export(app) } label: {
-					NavigationLabel(text: L("Export signed IPA"), icon: "square.and.arrow.up", showChevron: false)
-				}
-				.disabled(app.signed == nil || isSigning || isExporting)
-			}
 		}
 		.navigationTitle(app.displayName)
 		.navigationBarTitleDisplayMode(.inline)
-		.toolbarAction(L("Sign"), icon: "signature", isEnabled: !app.isEncrypted && certificates.selected != nil, isBusy: isSigning) {
-			sign(app)
+		.toolbarAction(L("Export"), icon: "square.and.arrow.up", isEnabled: !app.isEncrypted && certificates.selected != nil && !isSigning, isBusy: isExporting) {
+			export(app)
 		}
-		.sheet(isPresented: $showInstall) { InstallSheet(app: app) }
-		.onAppear {
-			// Re-signing starts from the last choices.
-			if let signed = app.signed, name.isEmpty, bundleID.isEmpty {
-				if signed.name != app.name { name = signed.name }
-				if signed.bundleID != app.bundleID { bundleID = signed.bundleID }
-			}
-		}
+		.sheet(isPresented: $showInstall) { InstallSheet(appID: app.id) }
 	}
 
-	private func sign(_ app: LibraryApp) {
-		guard let certificate = certificates.selected else {
-			return showAlert(L("No certificate"), NiteraError.noCertificate.errorDescription ?? "")
-		}
-		guard certificate.expiresAt > Date() else {
-			return showAlert(L("Certificate expired"), L("Apps signed with an expired certificate won't install. Import a current one."))
-		}
-		let options = SigningOptions(name: name, bundleID: bundleID, includeCertificate: includeCertificate)
-		if certificate.status == .revoked {
-			confirm(L("Certificate revoked"), L("Apps signed with a revoked certificate won't open. Sign anyway?"), actionLabel: L("Sign")) {
-				library.sign(app.id, with: certificate, options: options)
-			}
-		} else {
-			library.sign(app.id, with: certificate, options: options)
-		}
+	/// Edits are saved as they're typed, so the Library's Install button and
+	/// later installs use them too.
+	private func optionsBinding(_ id: UUID) -> Binding<SigningOptions> {
+		Binding(
+			get: { library.app(id)?.options ?? SigningOptions() },
+			set: { library.setOptions(id, $0) }
+		)
 	}
 
+	private func install(_ app: LibraryApp) {
+		guard !library.signingIDs.contains(app.id), !isExporting else { return }
+		whenReadyToSign(app, with: certificates.selected) { showInstall = true }
+	}
+
+	/// Signs with the current options too, so the IPA matches what Install would put on a device.
 	private func export(_ app: LibraryApp) {
-		isExporting = true
-		let bundle = app.signedBundle
-		let fileName = "\(app.displayName) \(app.version).ipa".replacingOccurrences(of: "/", with: "-")
-		let destination = Paths.temporary("Export").appendingPathComponent(fileName)
-		Task.detached(priority: .userInitiated) {
-			let result = Result { try Packager.makeIPA(from: bundle, to: destination) }
-			await MainActor.run {
-				isExporting = false
-				switch result {
-				case .success:
+		whenReadyToSign(app, with: certificates.selected) {
+			guard let certificate = certificates.selected else { return }
+			isExporting = true
+			Task {
+				do {
+					let signed = try await library.sign(app.id, with: certificate)
+					let fileName = "\(signed.displayName) \(signed.version).ipa".replacingOccurrences(of: "/", with: "-")
+					let destination = Paths.temporary("Export").appendingPathComponent(fileName)
+					let bundle = signed.signedBundle
+					try await Task.detached(priority: .userInitiated) {
+						try Packager.makeIPA(from: bundle, to: destination)
+					}.value
 					share(destination)
-				case .failure(let error):
+				} catch {
 					showAlert(L("Export failed"), error.localizedDescription)
 				}
+				isExporting = false
 			}
 		}
 	}

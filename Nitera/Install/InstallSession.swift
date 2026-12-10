@@ -1,56 +1,65 @@
 import Foundation
 import UIKit
 
-/// One "Install" tap: package the signed app, serve it locally, and hand iOS
-/// an itms-services link. The manifest comes from palera.in's plist service
-/// (itms-services demands HTTPS for it); the IPA itself is served by us.
+/// One "Install" tap: sign with the current certificate and options, package,
+/// serve the IPA locally and hand iOS an itms-services link. The manifest
+/// comes from palera.in's plist service (itms-services demands HTTPS for it);
+/// the IPA itself is served by us.
 @MainActor
 final class InstallSession: ObservableObject {
-	enum Phase: Equatable {
-		case preparing
-		case waitingForIOS
-		case sending(Double)
-		case sent
-		case failed(String)
+	enum Step: Int {
+		case sign, package, confirm, send
 	}
 
-	@Published private(set) var phase: Phase = .preparing
+	@Published private(set) var step: Step = .sign
+	/// Share of the IPA iOS has fetched so far, during `.send`.
+	@Published private(set) var sentFraction: Double = 0
+	@Published private(set) var isFinished = false
+	@Published private(set) var failure: String?
 	@Published var showSafari = false
 	private(set) var pageURL: URL?
 
-	private let app: LibraryApp
+	private let appID: UUID
+	private var isStarted = false
+	/// The sheet went away; work still in flight must not carry on.
+	private var isStopped = false
 	private var server: InstallServer?
 	private var workDirectory: URL?
 	private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
-	init(app: LibraryApp) {
-		self.app = app
+	init(appID: UUID) {
+		self.appID = appID
 	}
 
 	func start() {
-		guard server == nil, workDirectory == nil else { return }
-		guard let signed = app.signed else {
-			phase = .failed(NiteraError.notSigned.errorDescription ?? "")
-			return
-		}
-		let bundle = app.signedBundle
-		let work = Paths.temporary("Install")
-		workDirectory = work
-		phase = .preparing
+		guard !isStarted else { return }
+		isStarted = true
 		beginBackgroundTask()
-
-		Task.detached(priority: .userInitiated) {
-			let ipa = work.appendingPathComponent("app.ipa")
+		Task {
 			do {
-				try Packager.makeIPA(from: bundle, to: ipa)
-				await MainActor.run { self.serve(ipa, signed: signed) }
+				guard let certificate = CertificateStore.shared.selected else { throw NiteraError.noCertificate }
+				let app = try await LibraryStore.shared.sign(appID, with: certificate)
+				guard !isStopped else { return }
+				guard let signed = app.signed else { throw NiteraError.notSigned }
+
+				step = .package
+				let work = Paths.temporary("Install")
+				workDirectory = work
+				let bundle = app.signedBundle
+				let ipa = work.appendingPathComponent("app.ipa")
+				try await Task.detached(priority: .userInitiated) {
+					try Packager.makeIPA(from: bundle, to: ipa)
+				}.value
+				guard !isStopped else { return }
+				serve(ipa, version: app.version, signed: signed)
 			} catch {
-				await MainActor.run { self.fail(error.localizedDescription) }
+				fail(error.localizedDescription)
 			}
 		}
 	}
 
 	func stop() {
+		isStopped = true
 		server?.stop()
 		server = nil
 		if let workDirectory {
@@ -60,19 +69,21 @@ final class InstallSession: ObservableObject {
 		endBackgroundTask()
 	}
 
-	private func serve(_ ipa: URL, signed: LibraryApp.SignedInfo) {
-		guard workDirectory != nil else { return } // dismissed while packaging
+	private func serve(_ ipa: URL, version: String, signed: LibraryApp.SignedInfo) {
 		let server = InstallServer(ipaURL: ipa)
 		server.onProgress = { sent, total in
 			Task { @MainActor in
-				if case .sent = self.phase { return }
-				self.phase = .sending(Double(sent) / Double(max(total, 1)))
+				guard !self.isFinished else { return }
+				self.step = .send
+				self.sentFraction = Double(sent) / Double(max(total, 1))
 				self.showSafari = false
 			}
 		}
 		server.onComplete = {
 			Task { @MainActor in
-				self.phase = .sent
+				self.step = .send
+				self.sentFraction = 1
+				self.isFinished = true
 				AppLog.shared.append("Delivered \(signed.name) to iOS")
 				haptic(.success)
 			}
@@ -83,7 +94,7 @@ final class InstallSession: ObservableObject {
 			Task { @MainActor in
 				switch result {
 				case .success(let port):
-					self.publish(port: port, server: server, signed: signed)
+					self.publish(port: port, server: server, version: version, signed: signed)
 				case .failure(let error):
 					self.fail(error.localizedDescription)
 				}
@@ -91,12 +102,12 @@ final class InstallSession: ObservableObject {
 		}
 	}
 
-	private func publish(port: UInt16, server: InstallServer, signed: LibraryApp.SignedInfo) {
+	private func publish(port: UInt16, server: InstallServer, version: String, signed: LibraryApp.SignedInfo) {
 		// appstored fetches over the Wi-Fi address; localhost covers being offline.
 		let host = LocalNetwork.wifiAddress() ?? "127.0.0.1"
 		let payload = "http://\(host):\(port)/app.ipa"
 		let manifest = "https://api.palera.in/genPlist?bundleid=\(Self.encode(signed.bundleID))"
-			+ "&name=\(Self.encode(signed.name))&version=\(Self.encode(app.version))&fetchurl=\(Self.encode(payload))"
+			+ "&name=\(Self.encode(signed.name))&version=\(Self.encode(version))&fetchurl=\(Self.encode(payload))"
 		let itms = "itms-services://?action=download-manifest&url=\(Self.encode(manifest))"
 		server.setInstallPage(itmsURL: itms)
 		AppLog.shared.append("Serving \(signed.name) at \(payload)")
@@ -104,12 +115,13 @@ final class InstallSession: ObservableObject {
 		// iOS only lets an app start itms-services installs with entitlements we
 		// lack, so a Safari view opens our page and its script does it instead.
 		pageURL = URL(string: "http://127.0.0.1:\(port)/install")
-		phase = .waitingForIOS
+		step = .confirm
 		showSafari = pageURL != nil
 	}
 
 	private func fail(_ message: String) {
-		phase = .failed(message)
+		guard !isStopped else { return }
+		failure = message
 		showSafari = false
 		AppLog.shared.append("Install failed: \(message)")
 		haptic(.error)
