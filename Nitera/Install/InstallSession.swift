@@ -122,38 +122,43 @@ final class InstallSession: ObservableObject {
 		showSafari = pageURL != nil
 	}
 
-	/// Watches the progress iOS draws on the Home Screen icon until it goes away.
+	/// Watches the progress iOS draws on the Home Screen icon, then waits for
+	/// the app itself to show up.
 	private func followInstall(of bundleID: String, name: String) {
 		Task {
 			var seen = false
-			for tick in 0..<1200 { // 4 checks a second, 5 minutes at most
+			var misses = 0
+			// 4 checks a second. Done once the progress has been gone for 2 s
+			// (it can blink out between steps), or never showed up in 20 s.
+			for _ in 0..<1200 {
 				guard !isStopped else { return }
 				// The lookup is a synchronous call into iOS; keep it off the main thread.
 				let raw = await Task.detached { Workspace.installProgress(for: bundleID)?.fractionCompleted }.value
 				if let raw, raw > 0, raw < 1 {
 					seen = true
+					misses = 0
 					// iOS counts the download too; its own install runs from about 0.6 to 0.9.
 					installFraction = max(installFraction, min(max((raw - 0.6) / 0.3, 0), 1))
-				} else if seen || tick >= 80 { // gone after showing up, or never showed up in 20 s
-					break
+				} else {
+					misses += 1
+					if misses >= (seen ? 8 : 80) { break }
 				}
 				try? await Task.sleep(nanoseconds: 250_000_000)
 			}
-			guard !isStopped else { return }
-			// The icon's progress also goes away when iOS gives up, so check the app is really there.
+			// The progress also goes away when iOS gives up, so wait for the app
+			// itself; slower devices take a while to register it.
 			var installed = Workspace.isInstalled(bundleID)
-			for _ in 0..<10 where seen && installed == false {
+			for _ in 0..<60 where installed == false {
 				try? await Task.sleep(nanoseconds: 500_000_000)
 				guard !isStopped else { return }
 				installed = Workspace.isInstalled(bundleID)
 			}
-			if seen && installed == false {
-				return fail(L("iOS refused to install the app. Usually the certificate's profile doesn't include this device, or the app needs something this device lacks."))
-			}
+			guard !isStopped else { return }
+			// No red error from here: when iOS refuses an app it says so itself.
 			installFraction = 1
 			isConfirmed = installed == true
 			isFinished = true
-			AppLog.shared.append(installed == true ? "Installed \(name)" : "Sent \(name) to iOS; it didn't confirm the install")
+			AppLog.shared.append(isConfirmed ? "Installed \(name)" : "Sent \(name) to iOS; it didn't confirm the install")
 			haptic(.success)
 		}
 	}

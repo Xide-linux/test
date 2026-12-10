@@ -95,7 +95,7 @@ struct InstallSheet: View {
 			PlainAlert(
 				title: session.isConfirmed ? L("Installed") : L("Sent to iOS"),
 				icon: "checkmark.circle.fill",
-				text: session.isConfirmed ? L("It's on your Home Screen.") : L("The app is installing. Check your Home Screen."),
+				text: session.isConfirmed ? L("It's on your Home Screen.") : L("iOS didn't confirm it. Check your Home Screen."),
 				color: Theme.affirmative
 			)
 			if let bundleID = library.app(appID)?.displayBundleID {
