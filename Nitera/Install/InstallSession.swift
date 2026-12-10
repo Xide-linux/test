@@ -122,43 +122,39 @@ final class InstallSession: ObservableObject {
 		showSafari = pageURL != nil
 	}
 
-	/// Watches the progress iOS draws on the Home Screen icon, then waits for
-	/// the app itself to show up.
+	/// Follows the progress iOS draws on the Home Screen icon until the app
+	/// itself shows up. The progress can vanish partway through (seen at 53%
+	/// on a working install), so its absence alone proves nothing.
 	private func followInstall(of bundleID: String, name: String) {
 		Task {
+			// An update replaces an installed app, so for those "installed" says nothing new.
+			let isUpdate = Workspace.isInstalled(bundleID) == true
 			var seen = false
-			var misses = 0
-			// 4 checks a second. Done once the progress has been gone for 2 s
-			// (it can blink out between steps), or never showed up in 20 s.
-			for _ in 0..<1200 {
-				guard !isStopped else { return }
+			var lastProgress = Date()
+			var confirmed = false
+			while !isStopped {
 				// The lookup is a synchronous call into iOS; keep it off the main thread.
 				let raw = await Task.detached { Workspace.installProgress(for: bundleID)?.fractionCompleted }.value
+				let quiet = Date().timeIntervalSince(lastProgress)
 				if let raw, raw > 0, raw < 1 {
 					seen = true
-					misses = 0
+					lastProgress = Date()
 					// iOS counts the download too; its own install runs from about 0.6 to 0.9.
 					installFraction = max(installFraction, min(max((raw - 0.6) / 0.3, 0), 1))
-				} else {
-					misses += 1
-					if misses >= (seen ? 8 : 80) { break }
+				} else if quiet > 2, isUpdate ? seen : Workspace.isInstalled(bundleID) == true {
+					confirmed = true
+					break
+				} else if quiet > 60 {
+					break // no progress and no app for a minute
 				}
 				try? await Task.sleep(nanoseconds: 250_000_000)
-			}
-			// The progress also goes away when iOS gives up, so wait for the app
-			// itself; slower devices take a while to register it.
-			var installed = Workspace.isInstalled(bundleID)
-			for _ in 0..<60 where installed == false {
-				try? await Task.sleep(nanoseconds: 500_000_000)
-				guard !isStopped else { return }
-				installed = Workspace.isInstalled(bundleID)
 			}
 			guard !isStopped else { return }
 			// No red error from here: when iOS refuses an app it says so itself.
 			installFraction = 1
-			isConfirmed = installed == true
+			isConfirmed = confirmed
 			isFinished = true
-			AppLog.shared.append(isConfirmed ? "Installed \(name)" : "Sent \(name) to iOS; it didn't confirm the install")
+			AppLog.shared.append(confirmed ? "Installed \(name)" : "Sent \(name) to iOS; it didn't confirm the install")
 			haptic(.success)
 		}
 	}
