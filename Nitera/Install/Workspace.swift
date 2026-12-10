@@ -21,22 +21,31 @@ enum Workspace {
 		return unsafeBitCast(shared.method(for: selector), to: Call.self)(shared, selector, bundleID as NSString, true)
 	}
 
-	/// Whether the app is really on the device, not just its waiting icon (a
-	/// failed install leaves that behind). nil when iOS won't say.
-	static func isInstalled(_ bundleID: String) -> Bool? {
+	/// Sample the registered copy of an app, excluding Home Screen placeholders.
+	static func registration(of bundleID: String) -> AppRegistration {
 		let selector = NSSelectorFromString("applicationProxyForIdentifier:")
 		guard let type = NSClassFromString("LSApplicationProxy"),
-		      let method = class_getClassMethod(type, selector) else { return nil }
+		      let method = class_getClassMethod(type, selector) else { return .unknown }
 		typealias Call = @convention(c) (AnyClass, Selector, NSString) -> NSObject?
-		guard let proxy = unsafeBitCast(method_getImplementation(method), to: Call.self)(type, selector, bundleID as NSString) else {
-			return false
+		let proxy = unsafeBitCast(method_getImplementation(method), to: Call.self)(type, selector, bundleID as NSString)
+		func value(_ object: NSObject?, _ key: String) -> Any? {
+			guard let object, object.responds(to: NSSelectorFromString(key)) else { return nil }
+			return object.value(forKey: key)
 		}
-		// Checked first: asking KVC for a key that doesn't exist raises and would crash.
-		func flag(_ name: String) -> Bool? {
-			proxy.responds(to: NSSelectorFromString(name)) ? proxy.value(forKey: name) as? Bool : nil
+		let state = value(proxy, "appState") as? NSObject
+		let placeholder = value(state, "isPlaceholder") as? Bool ?? value(proxy, "isPlaceholder") as? Bool
+		if placeholder == true { return .absent }
+		var installed = value(state, "isInstalled") as? Bool ?? value(proxy, "isInstalled") as? Bool
+		if installed != true {
+			let lookup = NSSelectorFromString("applicationIsInstalled:")
+			if let shared, shared.responds(to: lookup) {
+				typealias Lookup = @convention(c) (NSObject, Selector, NSString) -> Bool
+				installed = unsafeBitCast(shared.method(for: lookup), to: Lookup.self)(shared, lookup, bundleID as NSString)
+			}
 		}
-		guard let installed = flag("isInstalled") else { return nil }
-		return installed && flag("isPlaceholder") != true
+		if installed == false { return .absent }
+		guard installed == true, placeholder == false else { return .unknown }
+		return .installed(bundleURL: value(proxy, "bundleURL") as? URL, registeredAt: value(proxy, "registeredDate") as? Date)
 	}
 
 	@discardableResult

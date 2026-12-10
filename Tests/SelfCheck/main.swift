@@ -17,6 +17,21 @@ func check(_ condition: Bool, _ message: String, line: Int = #line) {
 let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("nitera-selfcheck-\(UUID().uuidString)")
 try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
 
+// MARK: - Install completion
+
+let firstCopy = AppRegistration.installed(bundleURL: URL(fileURLWithPath: "/A/App.app"), registeredAt: nil)
+let replacement = AppRegistration.installed(bundleURL: URL(fileURLWithPath: "/B/App.app"), registeredAt: nil)
+var freshInstall = InstallObservation(before: .absent, now: 0)
+check(freshInstall.status(registration: .absent, fraction: 0.9, now: 1) == .observing(0.9), "90% remains 90%")
+check(freshInstall.status(registration: .absent, fraction: 0.9, now: 5) == .observing(nil), "frozen fraction stops displaying")
+check(freshInstall.status(registration: .absent, fraction: 0.9, now: 11) == .sent, "frozen fraction cannot prolong waiting")
+check(freshInstall.status(registration: firstCopy, fraction: nil, now: 15) == .installed, "late fresh install is detected")
+var update = InstallObservation(before: firstCopy, now: 0)
+check(update.status(registration: firstCopy, fraction: 1, now: 1) == .observing(nil), "100% transfer cannot confirm update")
+check(update.status(registration: firstCopy, fraction: nil, now: 12) == .sent, "old copy cannot confirm update")
+check(update.status(registration: replacement, fraction: nil, now: 13) == .installed, "replacement confirms update")
+check(!firstCopy.confirmsInstall(since: .unknown), "unknown baseline cannot prove a fresh install")
+
 // MARK: - HTTP ranges
 
 check(InstallServer.parseRange("bytes=0-99", size: 1000)! == (0, 99), "plain range")

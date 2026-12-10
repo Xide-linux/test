@@ -29,7 +29,7 @@ jobs:
         run: |
           mkdir -p build
           xcrun swiftc -target "$(uname -m)-apple-macos13" -o build/selfcheck Tests/SelfCheck/main.swift \
-            Nitera/Install/InstallServer.swift Nitera/Support/AppLog.swift \
+            Nitera/Install/InstallServer.swift Nitera/Install/InstallObservation.swift Nitera/Support/AppLog.swift \
             Nitera/Models/MachOScanner.swift Nitera/Models/ProvisioningProfile.swift \
             Nitera/Support/AvatarCache.swift Nitera/Models/BundledCertificate.swift
           build/selfcheck
