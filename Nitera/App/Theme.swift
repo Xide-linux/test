@@ -47,5 +47,5 @@ enum Theme {
 
 enum Links {
 	static let nitera = URL(string: "https://nitera.cc")!
-	static let discord = URL(string: "https://discord.gg/Wt8dj8E8ZN")!
+	static let discord = URL(string: "https://discord.gg/yf8qW2bqYs")!
 }
