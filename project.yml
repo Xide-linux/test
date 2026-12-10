@@ -17,9 +17,9 @@ packages:
     url: https://github.com/jailbreakdotparty/PartyUI
     exactVersion: 1.2.1
   Zsign:
-    # Xide-linux fork: fixes the inverted embedded.mobileprovision flag
+    # Xide-linux fork: fixes the inverted embedded.mobileprovision flag and a crash after every sign
     url: https://github.com/Xide-linux/zsign
-    revision: c7f1bf411a0dc1687a6232da36705c98a2083016
+    revision: 746885ca2405e721ad56d0c9d0403dff46549c7f
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation
     exactVersion: 0.9.21
