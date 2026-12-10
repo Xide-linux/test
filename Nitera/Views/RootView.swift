@@ -1,17 +1,6 @@
 import SwiftUI
 
 struct RootView: View {
-	@AppStorage("initial_setup") private var hasCompletedSetup = false
-
-	var body: some View {
-		MainTabView()
-			.fullScreenCover(isPresented: .constant(!hasCompletedSetup)) {
-				InitialSetupView { hasCompletedSetup = true }
-			}
-	}
-}
-
-struct MainTabView: View {
 	var body: some View {
 		TabView {
 			LibraryView()
