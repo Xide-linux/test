@@ -12,7 +12,7 @@ struct SettingsView: View {
 						VStack(alignment: .leading) {
 							Text(AppInfo.appName)
 								.font(.title3.weight(.semibold))
-							Text("Version \(AppInfo.appVersion) (\(AppInfo.appBuild))")
+							Text("Version \(AppInfo.appVersion)")
 								.foregroundStyle(.secondary)
 						}
 						.frame(maxWidth: .infinity, alignment: .leading)
