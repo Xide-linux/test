@@ -1,0 +1,136 @@
+import Foundation
+import UIKit
+
+/// One "Install" tap: package the signed app, serve it locally, and hand iOS
+/// an itms-services link. The manifest comes from palera.in's plist service
+/// (itms-services demands HTTPS for it); the IPA itself is served by us.
+@MainActor
+final class InstallSession: ObservableObject {
+	enum Phase: Equatable {
+		case preparing
+		case waitingForIOS
+		case sending(Double)
+		case sent
+		case failed(String)
+	}
+
+	@Published private(set) var phase: Phase = .preparing
+	@Published var showSafari = false
+	private(set) var pageURL: URL?
+
+	private let app: LibraryApp
+	private var server: InstallServer?
+	private var workDirectory: URL?
+	private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+	init(app: LibraryApp) {
+		self.app = app
+	}
+
+	func start() {
+		guard server == nil, workDirectory == nil else { return }
+		guard let signed = app.signed else {
+			phase = .failed(NiteraError.notSigned.errorDescription ?? "")
+			return
+		}
+		let bundle = app.signedBundle
+		let work = Paths.temporary("Install")
+		workDirectory = work
+		phase = .preparing
+		beginBackgroundTask()
+
+		Task.detached(priority: .userInitiated) {
+			let ipa = work.appendingPathComponent("app.ipa")
+			do {
+				try Packager.makeIPA(from: bundle, to: ipa)
+				await MainActor.run { self.serve(ipa, signed: signed) }
+			} catch {
+				await MainActor.run { self.fail(error.localizedDescription) }
+			}
+		}
+	}
+
+	func stop() {
+		server?.stop()
+		server = nil
+		if let workDirectory {
+			try? FileManager.default.removeItem(at: workDirectory)
+			self.workDirectory = nil
+		}
+		endBackgroundTask()
+	}
+
+	private func serve(_ ipa: URL, signed: LibraryApp.SignedInfo) {
+		guard workDirectory != nil else { return } // dismissed while packaging
+		let server = InstallServer(ipaURL: ipa)
+		server.onProgress = { sent, total in
+			Task { @MainActor in
+				if case .sent = self.phase { return }
+				self.phase = .sending(Double(sent) / Double(max(total, 1)))
+				self.showSafari = false
+			}
+		}
+		server.onComplete = {
+			Task { @MainActor in
+				self.phase = .sent
+				AppLog.shared.append("Delivered \(signed.name) to iOS")
+				haptic(.success)
+			}
+		}
+		self.server = server
+
+		server.start { result in
+			Task { @MainActor in
+				switch result {
+				case .success(let port):
+					self.publish(port: port, server: server, signed: signed)
+				case .failure(let error):
+					self.fail(error.localizedDescription)
+				}
+			}
+		}
+	}
+
+	private func publish(port: UInt16, server: InstallServer, signed: LibraryApp.SignedInfo) {
+		// appstored fetches over the Wi-Fi address; localhost covers being offline.
+		let host = LocalNetwork.wifiAddress() ?? "127.0.0.1"
+		let payload = "http://\(host):\(port)/app.ipa"
+		let manifest = "https://api.palera.in/genPlist?bundleid=\(Self.encode(signed.bundleID))"
+			+ "&name=\(Self.encode(signed.name))&version=\(Self.encode(app.version))&fetchurl=\(Self.encode(payload))"
+		let itms = "itms-services://?action=download-manifest&url=\(Self.encode(manifest))"
+		server.setInstallPage(itmsURL: itms)
+		AppLog.shared.append("Serving \(signed.name) at \(payload)")
+
+		// iOS only lets an app start itms-services installs with entitlements we
+		// lack, so a Safari view opens our page and its script does it instead.
+		pageURL = URL(string: "http://127.0.0.1:\(port)/install")
+		phase = .waitingForIOS
+		showSafari = pageURL != nil
+	}
+
+	private func fail(_ message: String) {
+		phase = .failed(message)
+		showSafari = false
+		AppLog.shared.append("Install failed: \(message)")
+		haptic(.error)
+	}
+
+	/// Strict percent-encoding: every value travels inside another URL.
+	private static func encode(_ value: String) -> String {
+		value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? value
+	}
+
+	/// Keeps the server alive for a while if the user leaves the app mid-transfer.
+	private func beginBackgroundTask() {
+		guard backgroundTask == .invalid else { return }
+		backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Install") { [weak self] in
+			Task { @MainActor in self?.endBackgroundTask() }
+		}
+	}
+
+	private func endBackgroundTask() {
+		guard backgroundTask != .invalid else { return }
+		UIApplication.shared.endBackgroundTask(backgroundTask)
+		backgroundTask = .invalid
+	}
+}

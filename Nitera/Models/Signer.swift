@@ -1,0 +1,106 @@
+import Foundation
+import Zsign
+import ZIPFoundation
+
+struct SigningOptions {
+	/// Empty keeps the app's own value.
+	var name = ""
+	var bundleID = ""
+}
+
+/// Runs a signing job: copy the original bundle, sign the copy with zsign
+/// (which also applies the new name and bundle id, nested extensions
+/// included), verify it, then replace the app's signed copy.
+enum Signer {
+	/// zsign keeps global state and we redirect stdout around it: one job at a time.
+	private static let lock = NSLock()
+
+	static func sign(app: LibraryApp, certificate: SigningCertificate, options: SigningOptions) throws -> LibraryApp.SignedInfo {
+		lock.lock()
+		defer { lock.unlock() }
+
+		guard !app.isEncrypted else { throw NiteraError.encryptedApp }
+		guard let password = SecretStore.load(for: certificate.id) else { throw NiteraError.missingPassword }
+		let profile = try ProvisioningProfile(contentsOf: certificate.profileURL)
+
+		let fileManager = FileManager.default
+		let work = Paths.temporary("Sign")
+		defer { try? fileManager.removeItem(at: work) }
+		let bundle = work.appendingPathComponent(app.bundleName, isDirectory: true)
+		try fileManager.copyItem(at: app.originalBundle, to: bundle)
+
+		var bundleID = options.bundleID.nonEmpty ?? app.bundleID
+		if let locked = profile.explicitBundleID, locked != bundleID {
+			AppLog.shared.append("Profile only allows \(locked); using it as the bundle id")
+			bundleID = locked
+		}
+		let name = options.name.nonEmpty ?? app.name
+		if name != app.name {
+			renameLocalizations(in: bundle, to: name)
+		}
+		// Watch apps can't be sideloaded and their placeholder stubs break signing.
+		for leftover in ["Watch", "com.apple.WatchPlaceholder"] {
+			try? fileManager.removeItem(at: bundle.appendingPathComponent(leftover))
+		}
+
+		AppLog.shared.append("Signing \(name) (\(bundleID)) with \(certificate.name)")
+		let succeeded = StdoutCapture.run(prefix: "[zsign]") {
+			Zsign.sign(
+				appPath: bundle.path,
+				provisionPath: certificate.profileURL.path,
+				p12Path: certificate.p12URL.path,
+				p12Password: password,
+				customIdentifier: bundleID == app.bundleID ? "" : bundleID,
+				customName: name == app.name ? "" : name
+			)
+		}
+		guard succeeded else { throw NiteraError.signingFailed }
+		// iOS refuses developer-signed apps without their profile; never ship one.
+		guard fileManager.fileExists(atPath: bundle.appendingPathComponent("embedded.mobileprovision").path) else {
+			throw NiteraError.profileNotEmbedded
+		}
+
+		let destination = app.signedBundle
+		try? fileManager.removeItem(at: destination)
+		try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+		try fileManager.moveItem(at: bundle, to: destination)
+
+		return LibraryApp.SignedInfo(
+			certificateName: certificate.name,
+			name: name,
+			bundleID: bundleID,
+			expiresAt: certificate.expiresAt
+		)
+	}
+
+	/// zsign renames the Info.plist display name, but a localized one
+	/// (<lang>.lproj/InfoPlist.strings) still wins on the Home Screen.
+	private static func renameLocalizations(in bundle: URL, to name: String) {
+		let folders = (try? FileManager.default.contentsOfDirectory(at: bundle, includingPropertiesForKeys: nil)) ?? []
+		for folder in folders where folder.pathExtension == "lproj" {
+			let strings = folder.appendingPathComponent("InfoPlist.strings")
+			guard let data = try? Data(contentsOf: strings),
+			      var values = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+			      values["CFBundleDisplayName"] != nil else { continue }
+			values["CFBundleDisplayName"] = name
+			try? PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
+				.write(to: strings, options: .atomic)
+		}
+	}
+}
+
+/// Turns a signed bundle back into an .ipa.
+enum Packager {
+	/// Stored (uncompressed) zips: these IPAs only travel to iOS on this device
+	/// or out through the share sheet, so speed beats size.
+	static func makeIPA(from bundle: URL, to destination: URL) throws {
+		let fileManager = FileManager.default
+		let stage = Paths.temporary("Package")
+		defer { try? fileManager.removeItem(at: stage) }
+		let payload = stage.appendingPathComponent("Payload", isDirectory: true)
+		try fileManager.createDirectory(at: payload, withIntermediateDirectories: true)
+		try fileManager.copyItem(at: bundle, to: payload.appendingPathComponent(bundle.lastPathComponent))
+		try? fileManager.removeItem(at: destination)
+		try fileManager.zipItem(at: payload, to: destination, shouldKeepParent: true, compressionMethod: .none)
+	}
+}

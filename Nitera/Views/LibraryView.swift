@@ -1,0 +1,118 @@
+import SwiftUI
+import PartyUI
+import UniformTypeIdentifiers
+
+extension UTType {
+	/// Declared in Info.plist (UTImportedTypeDeclarations) so pickers and
+	/// "Open in" both recognize .ipa files.
+	static let ipa = UTType(importedAs: "com.apple.itunes.ipa", conformingTo: .data)
+	static let mobileProvision = UTType(filenameExtension: "mobileprovision", conformingTo: .data) ?? .data
+}
+
+struct LibraryView: View {
+	@EnvironmentObject private var library: LibraryStore
+	@State private var showImporter = false
+
+	var body: some View {
+		NavigationStack {
+			List {
+				if let progress = library.importProgress {
+					Section {
+						PlainAlert(icon: "arrow.down.app", text: L("Importing app…"))
+						ProgressView(value: progress)
+					}
+				}
+
+				Section {
+					if library.apps.isEmpty {
+						PlainAlert(icon: "square.grid.2x2", text: L("No apps yet. Import an .ipa to get started."))
+					}
+					ForEach(library.apps) { app in
+						NavigationLink { AppDetailView(appID: app.id) } label: {
+							AppRow(app: app, isSigning: library.signingIDs.contains(app.id))
+						}
+						.swipeActions {
+							Button(role: .destructive) { confirmDelete(app) } label: {
+								Image(systemName: "trash")
+							}
+						}
+					}
+				} header: {
+					HeaderLabel(text: "\(L("Apps")) (\(library.apps.count))", icon: "square.stack.3d.up")
+				}
+
+				Section {
+					Button { showImporter = true } label: {
+						NavigationLabel(
+							text: L("Import app"),
+							icon: "plus",
+							footer: L("Pick a decrypted .ipa from Files."),
+							showChevron: false
+						)
+					}
+					.disabled(library.importProgress != nil)
+				}
+			}
+			.navigationTitle("Library")
+			.navigationBarTitleDisplayMode(.large)
+			.fileImporter(isPresented: $showImporter, allowedContentTypes: [.ipa]) { result in
+				switch result {
+				case .success(let url): library.importIPA(from: url)
+				case .failure(let error): showAlert(L("Could not open file"), error.localizedDescription)
+				}
+			}
+		}
+	}
+
+	private func confirmDelete(_ app: LibraryApp) {
+		confirm(
+			L("Remove app?"),
+			"\(app.name) \(L("and its signed copy will be removed from Nitera. Installed copies stay on your Home Screen."))",
+			actionLabel: L("Remove")
+		) { library.delete(app.id) }
+	}
+}
+
+struct AppRow: View {
+	let app: LibraryApp
+	var isSigning = false
+
+	var body: some View {
+		HStack(spacing: 14) {
+			AppIcon(image: app.icon)
+			VStack(alignment: .leading, spacing: 2) {
+				Text(app.displayName)
+					.fontWeight(.semibold)
+					.lineLimit(1)
+				Text("\(app.version) · \(app.displayBundleID)")
+					.font(.subheadline)
+					.foregroundStyle(.secondary)
+					.lineLimit(1)
+				status
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+		}
+	}
+
+	@ViewBuilder
+	private var status: some View {
+		if isSigning {
+			Text(L("Signing…"))
+				.font(.caption.weight(.medium))
+				.foregroundStyle(Color.accentColor)
+		} else if app.isEncrypted {
+			Text(L("Encrypted, can't be signed"))
+				.font(.caption.weight(.medium))
+				.foregroundStyle(Theme.destructive)
+		} else if let signed = app.signed {
+			let expiry = expiryDescription(signed.expiresAt)
+			Text("\(L("Signed")) · \(expiry.text)")
+				.font(.caption.weight(.medium))
+				.foregroundStyle(expiry.color)
+		} else {
+			Text(L("Not signed"))
+				.font(.caption.weight(.medium))
+				.foregroundStyle(.secondary)
+		}
+	}
+}
