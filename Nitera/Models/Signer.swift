@@ -45,6 +45,14 @@ enum Signer {
 		for leftover in ["Watch", "com.apple.WatchPlaceholder"] {
 			try? fileManager.removeItem(at: bundle.appendingPathComponent(leftover))
 		}
+		removeSupportedDevices(in: bundle)
+		// An explicit profile covers one bundle id and extensions need their own, so iOS would refuse the whole app.
+		if profile.explicitBundleID != nil {
+			for folder in ["PlugIns", "Extensions"] where fileManager.fileExists(atPath: bundle.appendingPathComponent(folder).path) {
+				try? fileManager.removeItem(at: bundle.appendingPathComponent(folder))
+				AppLog.shared.append("Removed \(folder): this certificate's profile allows only one bundle id")
+			}
+		}
 		if options.includeCertificate {
 			try BundledCertificate.embed(p12: certificate.p12URL, profile: certificate.profileURL, password: password, in: bundle)
 			AppLog.shared.append("Included \(certificate.name) for import on first launch")
@@ -78,6 +86,18 @@ enum Signer {
 			bundleID: bundleID,
 			expiresAt: certificate.expiresAt
 		)
+	}
+
+	/// Decrypted IPAs often list only the devices they were downloaded on, and
+	/// iOS refuses them anywhere else. Feather drops the list too.
+	private static func removeSupportedDevices(in bundle: URL) {
+		let plist = bundle.appendingPathComponent("Info.plist")
+		guard let data = try? Data(contentsOf: plist),
+		      var info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+		      info["UISupportedDevices"] != nil else { return }
+		info["UISupportedDevices"] = nil
+		try? PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: plist, options: .atomic)
+		AppLog.shared.append("Removed UISupportedDevices so the app installs on this device")
 	}
 
 	/// zsign renames the Info.plist display name, but a localized one

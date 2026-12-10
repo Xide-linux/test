@@ -21,6 +21,24 @@ enum Workspace {
 		return unsafeBitCast(shared.method(for: selector), to: Call.self)(shared, selector, bundleID as NSString, true)
 	}
 
+	/// Whether the app is really on the device, not just its waiting icon (a
+	/// failed install leaves that behind). nil when iOS won't say.
+	static func isInstalled(_ bundleID: String) -> Bool? {
+		let selector = NSSelectorFromString("applicationProxyForIdentifier:")
+		guard let type = NSClassFromString("LSApplicationProxy"),
+		      let method = class_getClassMethod(type, selector) else { return nil }
+		typealias Call = @convention(c) (AnyClass, Selector, NSString) -> NSObject?
+		guard let proxy = unsafeBitCast(method_getImplementation(method), to: Call.self)(type, selector, bundleID as NSString) else {
+			return false
+		}
+		// Checked first: asking KVC for a key that doesn't exist raises and would crash.
+		func flag(_ name: String) -> Bool? {
+			proxy.responds(to: NSSelectorFromString(name)) ? proxy.value(forKey: name) as? Bool : nil
+		}
+		guard let installed = flag("isInstalled") else { return nil }
+		return installed && flag("isPlaceholder") != true
+	}
+
 	@discardableResult
 	static func open(_ bundleID: String) -> Bool {
 		let selector = NSSelectorFromString("openApplicationWithBundleID:")

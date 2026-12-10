@@ -140,10 +140,20 @@ final class InstallSession: ObservableObject {
 				try? await Task.sleep(nanoseconds: 250_000_000)
 			}
 			guard !isStopped else { return }
+			// The icon's progress also goes away when iOS gives up, so check the app is really there.
+			var installed = Workspace.isInstalled(bundleID)
+			for _ in 0..<10 where seen && installed == false {
+				try? await Task.sleep(nanoseconds: 500_000_000)
+				guard !isStopped else { return }
+				installed = Workspace.isInstalled(bundleID)
+			}
+			if seen && installed == false {
+				return fail(L("iOS refused to install the app. Usually the certificate's profile doesn't include this device, or the app needs something this device lacks."))
+			}
 			installFraction = 1
-			isConfirmed = seen
+			isConfirmed = installed == true
 			isFinished = true
-			AppLog.shared.append(seen ? "Installed \(name)" : "iOS didn't report install progress for \(name)")
+			AppLog.shared.append(installed == true ? "Installed \(name)" : "Sent \(name) to iOS; it didn't confirm the install")
 			haptic(.success)
 		}
 	}
