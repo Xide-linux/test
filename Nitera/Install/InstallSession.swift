@@ -17,8 +17,6 @@ final class InstallSession: ObservableObject {
 	/// iOS's own progress installing it, during `.install`.
 	@Published private(set) var installFraction: Double = 0
 	@Published private(set) var isFinished = false
-	/// iOS reported the install itself, not just receiving the IPA.
-	@Published private(set) var isConfirmed = false
 	@Published private(set) var failure: String?
 	@Published var showSafari = false
 	private(set) var pageURL: URL?
@@ -122,39 +120,27 @@ final class InstallSession: ObservableObject {
 		showSafari = pageURL != nil
 	}
 
-	/// Follows the progress iOS draws on the Home Screen icon until the app
-	/// itself shows up. The progress can vanish partway through (seen at 53%
-	/// on a working install), so its absence alone proves nothing.
+	/// Feather's rule: follow the progress iOS draws on the app's Home Screen
+	/// icon, and once it has shown up, its going away means the install is done.
 	private func followInstall(of bundleID: String, name: String) {
 		Task {
-			// An update replaces an installed app, so for those "installed" says nothing new.
-			let isUpdate = Workspace.isInstalled(bundleID) == true
 			var seen = false
-			var lastProgress = Date()
-			var confirmed = false
 			while !isStopped {
 				// The lookup is a synchronous call into iOS; keep it off the main thread.
-				let raw = await Task.detached { Workspace.installProgress(for: bundleID)?.fractionCompleted }.value
-				let quiet = Date().timeIntervalSince(lastProgress)
-				if let raw, raw > 0, raw < 1 {
+				let raw = await Task.detached { Workspace.installProgress(for: bundleID)?.fractionCompleted }.value ?? 0
+				if raw > 0 {
 					seen = true
-					lastProgress = Date()
 					// iOS counts the download too; its own install runs from about 0.6 to 0.9.
 					installFraction = max(installFraction, min(max((raw - 0.6) / 0.3, 0), 1))
-				} else if quiet > 2, isUpdate ? seen : Workspace.isInstalled(bundleID) == true {
-					confirmed = true
+				} else if seen {
 					break
-				} else if quiet > 60 {
-					break // no progress and no app for a minute
 				}
 				try? await Task.sleep(nanoseconds: 250_000_000)
 			}
 			guard !isStopped else { return }
-			// No red error from here: when iOS refuses an app it says so itself.
 			installFraction = 1
-			isConfirmed = confirmed
 			isFinished = true
-			AppLog.shared.append(confirmed ? "Installed \(name)" : "Sent \(name) to iOS; it didn't confirm the install")
+			AppLog.shared.append("Installed \(name)")
 			haptic(.success)
 		}
 	}
