@@ -26,10 +26,7 @@ struct LibraryView: View {
 
 				Section {
 					if library.apps.isEmpty {
-						Button(action: importApp) {
-							NavigationLabel(text: L("Import IPA"), icon: "plus", footer: L("Choose a decrypted .ipa from Files."), showChevron: false)
-						}
-						.disabled(library.importProgress != nil)
+						PlainAlert(icon: "square.grid.2x2", text: L("No apps yet. Import an .ipa to get started."))
 					}
 					ForEach(library.apps) { app in
 						NavigationLink { AppDetailView(appID: app.id) } label: {
@@ -46,17 +43,23 @@ struct LibraryView: View {
 				} header: {
 					HeaderLabel(text: "\(L("Apps")) (\(library.apps.count))", icon: "square.stack.3d.up")
 				}
+
+				Section {
+					Button { pickFile([.ipa]) { library.importIPA(from: $0) } } label: {
+						NavigationLabel(
+							text: L("Import app"),
+							icon: "plus",
+							footer: L("Pick a decrypted .ipa from Files."),
+							showChevron: false
+						)
+					}
+					.disabled(library.importProgress != nil)
+				}
 			}
 			.navigationTitle("Library")
 			.navigationBarTitleDisplayMode(.large)
-			.toolbarAction(L("Import IPA"), icon: "plus", visible: !library.apps.isEmpty, isBusy: library.importProgress != nil, action: importApp)
 			.sheet(item: $installing) { InstallSheet(appID: $0.id) }
 		}
-	}
-
-	@MainActor
-	private func importApp() {
-		pickFile([.ipa]) { library.importIPA(from: $0) }
 	}
 
 	private func confirmDelete(_ app: LibraryApp) {

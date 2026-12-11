@@ -11,11 +11,14 @@ final class InstallSession: ObservableObject {
 		case sign, package, confirm, send, install
 	}
 
-	@Published private(set) var certificateName: String?
 	@Published private(set) var step: Step = .sign
 	/// Share of the IPA iOS has fetched so far, during `.send`.
 	@Published private(set) var sentFraction: Double = 0
-	@Published private(set) var installStatus: InstallObservation.Status = .observing(nil)
+	/// iOS's own progress installing it, during `.install`.
+	@Published private(set) var installFraction: Double = 0
+	@Published private(set) var isFinished = false
+	/// iOS reported the install itself, not just receiving the IPA.
+	@Published private(set) var isConfirmed = false
 	@Published private(set) var failure: String?
 	@Published var showSafari = false
 	private(set) var pageURL: URL?
@@ -39,7 +42,6 @@ final class InstallSession: ObservableObject {
 		Task {
 			do {
 				guard let certificate = CertificateStore.shared.selected else { throw NiteraError.noCertificate }
-				certificateName = certificate.name
 				let app = try await LibraryStore.shared.sign(appID, with: certificate)
 				guard !isStopped else { return }
 				guard let signed = app.signed else { throw NiteraError.notSigned }
@@ -53,9 +55,7 @@ final class InstallSession: ObservableObject {
 					try Packager.makeIPA(from: bundle, to: ipa)
 				}.value
 				guard !isStopped else { return }
-				let before = await Task.detached { Workspace.registration(of: signed.bundleID) }.value
-				guard !isStopped else { return }
-				serve(ipa, version: app.version, signed: signed, before: before)
+				serve(ipa, version: app.version, signed: signed)
 			} catch {
 				fail(error.localizedDescription)
 			}
@@ -73,11 +73,11 @@ final class InstallSession: ObservableObject {
 		endBackgroundTask()
 	}
 
-	private func serve(_ ipa: URL, version: String, signed: LibraryApp.SignedInfo, before: AppRegistration) {
+	private func serve(_ ipa: URL, version: String, signed: LibraryApp.SignedInfo) {
 		let server = InstallServer(ipaURL: ipa)
 		server.onProgress = { sent, total in
 			Task { @MainActor in
-				guard !self.isStopped, self.step.rawValue <= Step.send.rawValue else { return }
+				guard self.step.rawValue <= Step.send.rawValue else { return }
 				self.step = .send
 				self.sentFraction = Double(sent) / Double(max(total, 1))
 				self.showSafari = false
@@ -85,12 +85,11 @@ final class InstallSession: ObservableObject {
 		}
 		server.onComplete = {
 			Task { @MainActor in
-				guard !self.isStopped, self.step.rawValue <= Step.send.rawValue else { return } // a repeat download
-				self.showSafari = false
+				guard self.step.rawValue <= Step.send.rawValue else { return } // a repeat download
 				self.sentFraction = 1
 				self.step = .install
 				AppLog.shared.append("Sent \(signed.name) to iOS")
-				self.followInstall(of: signed.bundleID, name: signed.name, before: before)
+				self.followInstall(of: signed.bundleID, name: signed.name)
 			}
 		}
 		self.server = server
@@ -123,32 +122,40 @@ final class InstallSession: ObservableObject {
 		showSafari = pageURL != nil
 	}
 
-	/// Keep looking while the sheet is open so a late registration can still be shown.
-	private func followInstall(of bundleID: String, name: String, before: AppRegistration) {
+	/// Follows the progress iOS draws on the Home Screen icon until the app
+	/// itself shows up. The progress can vanish partway through (seen at 53%
+	/// on a working install), so its absence alone proves nothing.
+	private func followInstall(of bundleID: String, name: String) {
 		Task {
-			let start = ProcessInfo.processInfo.systemUptime
-			var observation = InstallObservation(before: before, now: start)
+			// An update replaces an installed app, so for those "installed" says nothing new.
+			let isUpdate = Workspace.isInstalled(bundleID) == true
+			var seen = false
+			var lastProgress = Date()
+			var confirmed = false
 			while !isStopped {
-				let (fraction, registration) = await Task.detached {
-					(Workspace.installProgress(for: bundleID)?.fractionCompleted, Workspace.registration(of: bundleID))
-				}.value
-				guard !isStopped else { return }
-				let now = ProcessInfo.processInfo.systemUptime
-				let status = observation.status(registration: registration, fraction: fraction, now: now)
-				if status != installStatus {
-					installStatus = status
-					if status == .installed {
-						AppLog.shared.append("Installed \(name)")
-						haptic(.success)
-						return
-					}
-					if status == .sent {
-						let raw = fraction.map { String($0) } ?? "unavailable"
-						AppLog.shared.append("Awaiting registration of \(bundleID) after \(Int(now - start))s (before \(before.logLabel), now \(registration.logLabel), progress \(raw))")
-					}
+				// The lookup is a synchronous call into iOS; keep it off the main thread.
+				let raw = await Task.detached { Workspace.installProgress(for: bundleID)?.fractionCompleted }.value
+				let quiet = Date().timeIntervalSince(lastProgress)
+				if let raw, raw > 0, raw < 1 {
+					seen = true
+					lastProgress = Date()
+					// iOS counts the download too; its own install runs from about 0.6 to 0.9.
+					installFraction = max(installFraction, min(max((raw - 0.6) / 0.3, 0), 1))
+				} else if quiet > 2, isUpdate ? seen : Workspace.isInstalled(bundleID) == true {
+					confirmed = true
+					break
+				} else if quiet > 60 {
+					break // no progress and no app for a minute
 				}
-				try? await Task.sleep(nanoseconds: status == .sent ? 2_000_000_000 : 500_000_000)
+				try? await Task.sleep(nanoseconds: 250_000_000)
 			}
+			guard !isStopped else { return }
+			// No red error from here: when iOS refuses an app it says so itself.
+			installFraction = 1
+			isConfirmed = confirmed
+			isFinished = true
+			AppLog.shared.append(confirmed ? "Installed \(name)" : "Sent \(name) to iOS; it didn't confirm the install")
+			haptic(.success)
 		}
 	}
 

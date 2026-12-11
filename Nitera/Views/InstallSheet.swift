@@ -28,6 +28,7 @@ struct InstallSheet: View {
 	let appID: UUID
 
 	@EnvironmentObject private var library: LibraryStore
+	@EnvironmentObject private var certificates: CertificateStore
 	@StateObject private var session: InstallSession
 	@Environment(\.dismiss) private var dismiss
 
@@ -47,7 +48,7 @@ struct InstallSheet: View {
 							VStack(alignment: .leading) {
 								Text(app.displayName)
 									.font(.title3.weight(.semibold))
-								Text(statusText)
+								Text(app.displayBundleID)
 									.foregroundStyle(.secondary)
 							}
 							.frame(maxWidth: .infinity, alignment: .leading)
@@ -55,13 +56,13 @@ struct InstallSheet: View {
 					}
 				}
 				Section {
-					DisclosureGroup(L("Details")) {
-						row(.sign, L("Sign"), detail: session.certificateName ?? "")
-						row(.package, L("Package"))
-						row(.confirm, L("Confirm on iOS"))
-						row(.send, L("Send to iOS"), detail: session.step == .send ? "\(Int(session.sentFraction * 100))%" : "")
-						row(.install, L("Install"), detail: installDetail)
-					}
+					row(.sign, L("Sign"), detail: certificates.selected?.name ?? "")
+					row(.package, L("Package"))
+					row(.confirm, L("Confirm on iOS"))
+					row(.send, L("Send to iOS"), detail: session.step == .send ? "\(Int(session.sentFraction * 100))%" : "")
+					row(.install, L("Install"), detail: session.step == .install && !session.isFinished ? "\(Int(session.installFraction * 100))%" : "")
+				} header: {
+					HeaderLabel(text: L("Progress"), icon: "list.bullet")
 				}
 				Section {
 					outcome
@@ -86,37 +87,24 @@ struct InstallSheet: View {
 		.onDisappear { session.stop() }
 	}
 
-	private var statusText: String {
-		if session.failure != nil { return L("Install failed") }
-		switch session.step {
-		case .sign:
-			if let name = session.certificateName { return "\(L("Signing with")) \(name)" }
-			return L("Signing…")
-		case .package: return L("Packaging IPA…")
-		case .confirm: return L("Waiting for your confirmation")
-		case .send: return "\(L("Sending to iOS")) · \(Int(session.sentFraction * 100))%"
-		case .install:
-			switch session.installStatus {
-			case let .observing(fraction?): return "\(L("Installing")) · \(Int(fraction * 100))%"
-			case .observing(nil): return L("Waiting for iOS")
-			case .sent: return L("Sent to iOS")
-			case .installed: return L("Installed")
-			}
-		}
-	}
-
 	@ViewBuilder
 	private var outcome: some View {
 		if let failure = session.failure {
-			PlainAlert(icon: "xmark.octagon.fill", text: failure, color: Theme.destructive)
-		} else if session.installStatus == .installed {
+			PlainAlert(title: L("Install failed"), icon: "xmark.octagon.fill", text: failure, color: Theme.destructive)
+		} else if session.isFinished {
+			PlainAlert(
+				title: session.isConfirmed ? L("Installed") : L("Sent to iOS"),
+				icon: "checkmark.circle.fill",
+				text: session.isConfirmed ? L("It's on your Home Screen.") : L("iOS didn't confirm it. Check your Home Screen."),
+				color: Theme.affirmative
+			)
 			if let bundleID = library.app(appID)?.displayBundleID {
 				Button { Workspace.open(bundleID) } label: {
 					NavigationLabel(text: L("Open"), icon: "arrow.up.forward.app", showChevron: false)
 				}
 			}
-		} else if session.installStatus == .sent {
-			PlainAlert(icon: "arrow.up.circle", text: L("Check your Home Screen for the app."))
+		} else if session.step == .install {
+			PlainAlert(icon: "gearshape.2", text: L("iOS is installing the app. Keep Nitera open."))
 		} else if session.step == .confirm {
 			PlainAlert(
 				title: L("Confirm the install"),
@@ -128,20 +116,14 @@ struct InstallSheet: View {
 					NavigationLabel(text: L("Show the install prompt again"), icon: "arrow.clockwise", showChevron: false)
 				}
 			}
-		} else if session.step == .send {
-			PlainAlert(icon: "hourglass", text: L("Keep Nitera open until the transfer finishes."))
+		} else {
+			PlainAlert(icon: "hourglass", text: L("Keep Nitera open while it gets the app ready."))
 		}
 	}
 
 	@ViewBuilder
 	private var progressOverlay: some View {
-		if session.step == .install && session.installStatus == .observing(nil) {
-			ProgressView()
-				.tint(.white)
-				.frame(maxWidth: .infinity, maxHeight: .infinity)
-				.background(Color.black.opacity(0.45))
-				.clipShape(RoundedRectangle(cornerRadius: iconCornerRadius))
-		} else if case .observing = session.installStatus, session.failure == nil {
+		if !session.isFinished && session.failure == nil {
 			ZStack {
 				Circle()
 					.stroke(Color.white.opacity(0.3), lineWidth: 3)
@@ -165,19 +147,7 @@ struct InstallSheet: View {
 		case .package: return 0.15
 		case .confirm: return 0.2
 		case .send: return 0.2 + 0.4 * session.sentFraction
-		case .install:
-			if case let .observing(fraction?) = session.installStatus { return 0.6 + 0.4 * fraction }
-			return 0.6
-		}
-	}
-
-	private var installDetail: String {
-		guard session.step == .install else { return "" }
-		switch session.installStatus {
-		case let .observing(fraction?): return "\(Int(fraction * 100))%"
-		case .observing(nil): return L("Waiting for iOS")
-		case .sent: return L("Unconfirmed")
-		case .installed: return ""
+		case .install: return 0.6 + 0.4 * session.installFraction
 		}
 	}
 
@@ -187,12 +157,10 @@ struct InstallSheet: View {
 		return 10
 	}
 
-	private enum RowState { case done, active, pending, failed, unconfirmed }
+	private enum RowState { case done, active, pending, failed }
 
 	private func state(of step: InstallSession.Step) -> RowState {
-		if step.rawValue < session.step.rawValue { return .done }
-		if step == .install && session.installStatus == .installed { return .done }
-		if step == .install && session.installStatus == .sent { return .unconfirmed }
+		if step.rawValue < session.step.rawValue || (step == session.step && session.isFinished) { return .done }
 		guard step == session.step else { return .pending }
 		return session.failure == nil ? .active : .failed
 	}
@@ -206,8 +174,6 @@ struct InstallSheet: View {
 					Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.affirmative)
 				case .active:
 					ProgressView()
-				case .unconfirmed:
-					Image(systemName: "questionmark.circle").foregroundStyle(.secondary)
 				case .pending:
 					Image(systemName: "circle").foregroundStyle(.tertiary)
 				case .failed:

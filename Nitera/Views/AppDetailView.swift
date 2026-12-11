@@ -40,22 +40,6 @@ struct AppDetailView: View {
 			}
 
 			Section {
-				if certificates.certificates.isEmpty {
-					PlainAlert(icon: "checkmark.seal", text: L("Import a certificate in the Certificates tab first."))
-				} else {
-					Menu {
-						Picker(L("Certificate"), selection: $certificates.selectedID) {
-							ForEach(certificates.certificates) { certificate in
-								Text(certificate.name).tag(Optional(certificate.id))
-							}
-						}
-					} label: {
-						NavigationLabel(text: certificates.selected?.name ?? L("Choose certificate"),
-						                icon: "checkmark.seal",
-						                footer: certificates.selected.map { expiryDescription($0.expiresAt).text } ?? "")
-					}
-					.accessibilityHint(Text(L("Choose the signing certificate")))
-				}
 				Button { install(app) } label: {
 					ButtonLabel(
 						text: isExporting ? L("Exporting…") : (isSigning ? L("Signing…") : L("Install")),
@@ -65,6 +49,10 @@ struct AppDetailView: View {
 				.buttonStyle(FancyButtonStyle(shape: RoundedRectangle(cornerRadius: cornerRad.component)))
 				.disabled(app.isEncrypted || certificates.selected == nil || isSigning || isExporting)
 				.cardRow()
+			} footer: {
+				if let certificate = certificates.selected, !app.isEncrypted {
+					Text("\(L("Signs with")) \(certificate.name) \(L("first, then installs."))")
+				}
 			}
 
 			if app.isEncrypted {
@@ -80,6 +68,19 @@ struct AppDetailView: View {
 			}
 
 			Section {
+				if certificates.certificates.isEmpty {
+					PlainAlert(icon: "checkmark.seal", text: L("Import a certificate in the Certificates tab first."))
+				} else {
+					ControlRow(title: L("Certificate"), icon: "checkmark.seal") {
+						Picker(L("Certificate"), selection: $certificates.selectedID) {
+							ForEach(certificates.certificates) { certificate in
+								Text(certificate.name).tag(Optional(certificate.id))
+							}
+						}
+						.pickerStyle(.menu)
+						.labelsHidden()
+					}
+				}
 				HStack(spacing: 10) {
 					Image(systemName: "textformat")
 						.frame(width: 22, height: 22, alignment: .center)
